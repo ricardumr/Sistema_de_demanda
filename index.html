@@ -88,21 +88,29 @@
       <div id="dayPanel" class="day-panel"></div>
     </section>
 
-    <!-- Bloco de anotações (cada anotação pode ter uma data) -->
+    <!-- Anotações: cada demanda tem o seu bloco; "soltas" são as que ainda não têm demanda -->
     <section id="view-notas" class="view">
       <div class="notes-head">
-        <h2>Anotações</h2>
+        <h2>Anotações por demanda</h2>
         <span class="muted small">Salvas automaticamente</span>
       </div>
-      <div class="note-composer card">
-        <label class="note-date" title="Data da anotação (opcional)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
-          <input type="date" id="nDate" aria-label="Data da nova anotação (opcional)">
-        </label>
-        <button type="button" id="nAdd" class="btn-primary">+ Nova anotação</button>
-        <input type="search" id="nSearch" placeholder="Buscar nas anotações…" aria-label="Buscar nas anotações">
+      <div class="toolbar">
+        <input type="search" id="nSearch" placeholder="Buscar demanda ou anotação…" aria-label="Buscar nas anotações">
+        <div class="chips" id="notesFilter" role="radiogroup" aria-label="Quais demandas mostrar">
+          <button data-nf="todas" class="sel">Todas</button>
+          <button data-nf="com">Com anotações</button>
+        </div>
       </div>
       <div id="notesList"></div>
+
+      <section class="group loose">
+        <div class="group-head">
+          <h3>Anotações soltas</h3>
+          <span class="spacer"></span>
+          <button type="button" class="btn-ghost sm" data-nact="new-loose">+ Anotação solta</button>
+        </div>
+        <div id="looseList"></div>
+      </section>
     </section>
   </main>
 

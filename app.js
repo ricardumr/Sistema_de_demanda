@@ -8,6 +8,7 @@
   const KEY_NOTES = 'demandas.anotacoes.v1';   // lista de anotações com data
   const KEY_NOTES_OLD = 'demandas.notas.v1';   // bloco antigo (texto único) — migrado
   const KEY_VIEW = 'demandas.view';
+  const KEY_MIGR_V3 = 'demandas.migr.v3';      // anotações com data → anotações da demanda
 
   const PRIO = {
     alta:  { label: 'Alta',  w: 0 },
@@ -75,6 +76,24 @@
     }
   }
 
+  // Migração v3: as anotações passaram a pertencer a uma demanda (campo notes da tarefa).
+  // Anotação com data cujo dia tem exatamente UMA demanda em aberto vai para ela;
+  // as demais ficam como "anotações soltas" para o usuário vincular.
+  if (!store.get(KEY_MIGR_V3, false)) {
+    let moved = 0;
+    notes = notes.filter(n => {
+      if (!n.date) return true;
+      const sameDay = tasks.filter(t => t.due === n.date && !t.done);
+      if (sameDay.length !== 1) return true;
+      const t = sameDay[0];
+      t.notes = t.notes.trim() ? `${t.notes.trimEnd()}\n\n${n.text}` : n.text;
+      moved++;
+      return false;
+    });
+    if (moved) { store.set(KEY_TASKS, tasks); store.set(KEY_NOTES, notes); }
+    store.set(KEY_MIGR_V3, true);
+  }
+
   const save = () => store.set(KEY_TASKS, tasks);
   // Anotações vazias (recém-criadas e ainda não escritas) não vão para o armazenamento
   const saveNotes = () => store.set(KEY_NOTES, notes.filter(n => n.text.trim()));
@@ -110,15 +129,7 @@
     return dm;
   }
 
-  function fmtNoteDate(s) {
-    if (!s) return 'Sem data';
-    const n = diffDays(s, iso(today()));
-    const wd = cap(fromISO(s).toLocaleDateString('pt-BR', { weekday: 'long' }));
-    if (n === 0) return `Hoje · ${wd}`;
-    if (n === 1) return `Amanhã · ${wd}`;
-    if (n === -1) return `Ontem · ${wd}`;
-    return n > 0 ? `${wd} · em ${n} dias` : `${wd} · há ${-n} dias`;
-  }
+  const fmtShort = s => { const d = fromISO(s); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`; };
 
   const ICON_CAL = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>';
   const ICON_NOTE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M8 13h8M8 17h5"/></svg>';
@@ -223,7 +234,9 @@
     filter: 'todas',
     search: '',
     noteSearch: '',
+    notesOnlyWith: false,
     showDone: false,
+    showDoneNotes: false,
     qPrio: 'media',
     calMonth: (() => { const t = today(); return new Date(t.getFullYear(), t.getMonth(), 1); })(),
     selDay: iso(today()),
@@ -290,14 +303,30 @@
    * ======================================================= */
   const noteById = id => notes.find(n => n.id === id);
 
-  // where: '#notesList' ou '#dayPanel' — onde colocar o cursor depois de criar
-  function createNote(date, where) {
-    const n = { id: uid(), date: date || null, text: '', created: Date.now(), updated: Date.now() };
+  // Anotação solta (ainda sem demanda)
+  function createLooseNote() {
+    const n = { id: uid(), date: null, text: '', created: Date.now(), updated: Date.now() };
     notes.unshift(n);
     justCreatedNoteId = n.id;
     render();
-    const el = $(`${where} [data-note="${n.id}"] .note-text`);
+    const el = $(`#looseList [data-note="${n.id}"] .note-text`);
     if (el) { el.focus(); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  }
+
+  // Move o texto de uma anotação solta para as anotações de uma demanda
+  function linkNote(noteId, taskId) {
+    const idx = notes.findIndex(n => n.id === noteId);
+    const t = tasks.find(x => x.id === taskId);
+    if (idx < 0 || !t) return;
+    const n = notes[idx];
+    if (!n.text.trim()) { toast('Escreva a anotação antes de vincular.'); render(); return; }
+    const prev = t.notes;
+    t.notes = t.notes.trim() ? `${t.notes.trimEnd()}\n\n${n.text}` : n.text;
+    notes.splice(idx, 1);
+    save();
+    saveNotes();
+    render();
+    toast(`Vinculada a “${t.title}”`, () => { t.notes = prev; notes.splice(idx, 0, n); save(); saveNotes(); render(); });
   }
 
   function deleteNote(id) {
@@ -341,26 +370,40 @@
       </li>`;
   }
 
-  function noteHTML(n, { showTasks = true, showGoto = true } = {}) {
-    const dayTasks = showTasks && n.date ? tasks.filter(t => t.due === n.date && !t.done).sort(byPrio) : [];
+  // Demanda com o seu bloco de anotações aberto logo abaixo (Agenda e aba Anotações)
+  function taskWithNotesHTML(t) {
+    const overdue = !t.done && t.due && t.due < iso(today());
+    return `
+      <li class="task with-notes prio-${t.prio}${t.done ? ' done' : ''}${overdue ? ' overdue' : ''}" data-id="${esc(t.id)}">
+        <button class="check" data-act="toggle" aria-pressed="${t.done}" aria-label="${t.done ? 'Reabrir' : 'Concluir'}: ${esc(t.title)}"></button>
+        <div class="t-body" data-act="edit">
+          <div class="t-title">${esc(t.title)}</div>
+          <div class="t-meta">
+            <button class="badge prio-${t.prio}" data-act="cycle" title="Clique para trocar a prioridade">${PRIO[t.prio].label}</button>
+            ${t.due ? `<span class="due">${ICON_CAL}${esc(fmtDue(t.due))}</span>` : '<span class="due">Sem data</span>'}
+          </div>
+        </div>
+        <textarea class="task-notes" rows="2" aria-label="Anotações de ${esc(t.title)}"
+          placeholder="Anotações desta demanda: o que falar, o que levar, contatos, valores…">${esc(t.notes)}</textarea>
+      </li>`;
+  }
+
+  // Anotação solta: ainda não pertence a nenhuma demanda
+  function looseNoteHTML(n) {
+    const open = tasks.filter(t => !t.done).sort(byDueThenPrio);
     return `
       <article class="note" data-note="${esc(n.id)}">
         <div class="note-head">
-          <label class="note-date" title="Data da anotação">
-            ${ICON_CAL}<input type="date" value="${n.date || ''}" data-nact="date" aria-label="Data da anotação">
-          </label>
-          <span class="note-when">${esc(fmtNoteDate(n.date))}</span>
+          ${n.date ? `<span class="note-when">${ICON_CAL}de ${esc(fmtShort(n.date))}</span>` : ''}
+          <select class="note-link" data-nact="link" aria-label="Vincular a uma demanda">
+            <option value="">Vincular a uma demanda…</option>
+            ${open.map(t => `<option value="${esc(t.id)}">${esc(t.title)}${t.due ? ' — ' + esc(fmtShort(t.due)) : ''}</option>`).join('')}
+          </select>
           <span class="spacer"></span>
-          ${showGoto && n.date ? `<button type="button" class="btn-link" data-nact="goto">Ver na agenda</button>` : ''}
           <button type="button" class="icon-btn sm danger" data-nact="del" aria-label="Excluir anotação" title="Excluir anotação">${ICON_TRASH}</button>
         </div>
-        <textarea class="note-text" data-nact="text" rows="3" aria-label="Texto da anotação"
-          placeholder="O que falar, o que levar, contatos, valores…">${esc(n.text)}</textarea>
-        ${dayTasks.length ? `
-          <div class="note-tasks">
-            <span>Tarefas do dia:</span>
-            ${dayTasks.map(t => `<button type="button" class="task-chip prio-${t.prio}" data-act="edit" data-id="${esc(t.id)}">${esc(t.title)}</button>`).join('')}
-          </div>` : ''}
+        <textarea class="note-text" rows="2" aria-label="Texto da anotação"
+          placeholder="Ideia, recado, lembrete…">${esc(n.text)}</textarea>
       </article>`;
   }
 
@@ -447,38 +490,25 @@
       if (!tasksByDay.has(t.due)) tasksByDay.set(t.due, []);
       tasksByDay.get(t.due).push(t);
     }
-    const notesByDay = new Map();
-    for (const n of notes) {
-      if (!n.date || !n.text.trim()) continue;
-      if (!notesByDay.has(n.date)) notesByDay.set(n.date, []);
-      notesByDay.get(n.date).push(n);
-    }
-
     let html = '';
     for (let i = 0; i < weeks * 7; i++) {
       const d = addDays(start, i);
       const ds = iso(d);
       const dayTasks = (tasksByDay.get(ds) || []).sort((a, b) => a.done - b.done || byPrio(a, b));
-      const dayNotes = notesByDay.get(ds) || [];
       const cls = ['cal-cell'];
       if (d.getMonth() !== m.getMonth()) cls.push('other');
       if (ds === todayS) cls.push('today');
       if (ds === ui.selDay) cls.push('sel');
 
-      const items = [
-        ...dayTasks.map(t =>
-          `<div class="pill prio-${t.prio}${t.done ? ' done' : ''}" draggable="true" data-act="edit" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</div>`),
-        ...dayNotes.map(n =>
-          `<div class="pill note-pill" title="Anotação: ${esc(firstLine(n.text))}">${ICON_NOTE}<span>${esc(firstLine(n.text))}</span></div>`),
-      ];
-      const dots = [
-        ...dayTasks.slice(0, 4).map(t => `<span class="dot prio-${t.prio}${t.done ? ' done' : ''}"></span>`),
-        ...(dayNotes.length ? ['<span class="dot note"></span>'] : []),
-      ];
+      const items = dayTasks.map(t => {
+        const hasNotes = !!t.notes.trim();
+        return `<div class="pill prio-${t.prio}${t.done ? ' done' : ''}" draggable="true" data-act="edit" data-id="${esc(t.id)}"
+          title="${esc(t.title)}${hasNotes ? ' (tem anotações)' : ''}">${hasNotes ? ICON_NOTE : ''}${esc(t.title)}</div>`;
+      });
+      const dots = dayTasks.slice(0, 4).map(t => `<span class="dot prio-${t.prio}${t.done ? ' done' : ''}"></span>`);
 
       let label = cap(d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
-      if (dayTasks.length) label += `, ${dayTasks.length} tarefa(s)`;
-      if (dayNotes.length) label += `, ${dayNotes.length} anotação(ões)`;
+      if (dayTasks.length) label += `, ${dayTasks.length} demanda(s)`;
 
       html += `
         <div class="${cls.join(' ')}" data-act="day" data-date="${ds}" role="button" tabindex="0" aria-label="${esc(label)}">
@@ -494,77 +524,100 @@
   function renderDayPanel() {
     const d = fromISO(ui.selDay);
     const dayTasks = tasks.filter(t => t.due === ui.selDay).sort((a, b) => a.done - b.done || byPrio(a, b));
-    const dayNotes = notes.filter(n => n.date === ui.selDay).sort((a, b) => a.created - b.created);
+    const dayLoose = notes.filter(n => n.date === ui.selDay);
     const title = cap(d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
 
     $('#dayPanel').innerHTML = `
       <h3>${esc(title)}</h3>
       <div class="panel-sec">
-        <h4>Tarefas</h4>
+        <h4>Demandas do dia e suas anotações</h4>
         ${dayTasks.length
-          ? `<ul class="tasks">${dayTasks.map(taskHTML).join('')}</ul>`
-          : `<p class="hint">Nenhuma tarefa. Digite no campo do topo — ela já entra com esta data.</p>`}
+          ? `<ul class="tasks">${dayTasks.map(taskWithNotesHTML).join('')}</ul>`
+          : `<p class="hint">Nenhuma demanda neste dia. Digite no campo do topo — ela já entra com esta data.</p>`}
       </div>
-      <div class="panel-sec">
-        <div class="sec-head">
-          <h4>Anotações do dia</h4>
-          <button type="button" class="btn-ghost sm" data-nact="new-day">+ Nova anotação</button>
-        </div>
-        ${dayNotes.length
-          ? `<div class="notes-list">${dayNotes.map(n => noteHTML(n, { showTasks: false, showGoto: false })).join('')}</div>`
-          : `<p class="hint">Nada anotado. Use para o que falar numa visita, o que levar, contatos…</p>`}
-      </div>`;
+      ${dayLoose.length ? `
+        <div class="panel-sec">
+          <h4>Anotações soltas deste dia</h4>
+          <div class="notes-list">${dayLoose.map(looseNoteHTML).join('')}</div>
+        </div>` : ''}`;
   }
 
   function renderNotes() {
     const todayS = iso(today());
     const q = norm(ui.noteSearch.trim());
-    const list = notes.filter(n => !q || norm(n.text).includes(q) || n.id === justCreatedNoteId);
-
-    const groups = [
-      ['Hoje', list.filter(n => n.date === todayS)],
-      ['Próximas', list.filter(n => n.date && n.date > todayS).sort((a, b) => a.date.localeCompare(b.date))],
-      ['Sem data', list.filter(n => !n.date).sort((a, b) => b.updated - a.updated)],
-      ['Anteriores', list.filter(n => n.date && n.date < todayS).sort((a, b) => b.date.localeCompare(a.date))],
-    ];
+    const match = t => !q || norm(t.title + ' ' + t.notes).includes(q);
+    const open = tasks.filter(t => !t.done && match(t) && (!ui.notesOnlyWith || t.notes.trim()));
 
     let html = '';
-    for (const [label, items] of groups) {
+    for (const [key, label] of GROUPS) {
+      const items = open.filter(t => groupOf(t, todayS) === key).sort(byDueThenPrio);
       if (!items.length) continue;
       html += `
-        <section class="group">
+        <section class="group${key === 'atrasadas' ? ' late' : ''}">
           <div class="group-head"><h3>${label}</h3><span class="count">${items.length}</span></div>
-          <div class="notes-list">${items.map(n => noteHTML(n)).join('')}</div>
+          <ul class="tasks">${items.map(taskWithNotesHTML).join('')}</ul>
         </section>`;
     }
+
+    const doneWithNotes = tasks.filter(t => t.done && t.notes.trim() && match(t))
+      .sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+    if (doneWithNotes.length) {
+      html += `
+        <section class="group">
+          <div class="group-head">
+            <h3>Concluídas com anotações</h3><span class="count">${doneWithNotes.length}</span><span class="spacer"></span>
+            <button class="btn-link" data-act="toggle-done-notes">${ui.showDoneNotes ? 'Ocultar' : 'Mostrar'}</button>
+          </div>
+          ${ui.showDoneNotes ? `<ul class="tasks">${doneWithNotes.map(taskWithNotesHTML).join('')}</ul>` : ''}
+        </section>`;
+    }
+
     if (!html) {
-      html = notes.length
-        ? `<div class="empty"><b>Nada encontrado</b>Tente outra palavra na busca.</div>`
-        : `<div class="empty"><b>Nenhuma anotação ainda</b>Escolha uma data (opcional) e clique em <b style="display:inline">+ Nova anotação</b>.</div>`;
+      html = !tasks.length
+        ? `<div class="empty"><b>Nenhuma demanda ainda</b>Cadastre no campo acima — cada demanda ganha o seu bloco de anotações.</div>`
+        : q ? `<div class="empty"><b>Nada encontrado</b>Tente outra palavra na busca.</div>`
+        : `<div class="empty"><b>Nenhuma demanda com anotações</b>Escolha “Todas” para escrever na demanda que quiser.</div>`;
     }
     $('#notesList').innerHTML = html;
+
+    const loose = notes
+      .filter(n => !q || norm(n.text).includes(q) || n.id === justCreatedNoteId)
+      .sort((a, b) => b.updated - a.updated);
+    $('#looseList').innerHTML = loose.length
+      ? `<div class="notes-list">${loose.map(looseNoteHTML).join('')}</div>`
+      : `<p class="hint">Para ideias e lembretes que ainda não são de nenhuma demanda. Depois é só vincular.</p>`;
   }
 
   function renderView() {
     $$('.tab').forEach(b => b.classList.toggle('active', b.dataset.view === ui.view));
     $$('.view').forEach(v => v.classList.toggle('active', v.id === `view-${ui.view}`));
-    $('#quickForm').hidden = ui.view === 'notas';
   }
 
   function autosize(el) {
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight + 2}px`;
   }
-  const autosizeAll = () => $$('.view.active .note-text').forEach(autosize);
+  const autosizeAll = () => $$('.view.active .note-text, .view.active .task-notes').forEach(autosize);
+
+  // Se o usuário estiver escrevendo numa anotação, guarda onde estava o cursor
+  function captureFocus() {
+    const a = document.activeElement;
+    if (!a || !a.matches || !a.matches('.note-text, .task-notes')) return null;
+    const where = ['#dayPanel', '#notesList', '#looseList'].find(sel => $(sel).contains(a));
+    if (!where) return null;
+    const isNote = a.matches('.note-text');
+    const id = isNote ? a.closest('[data-note]').dataset.note : a.closest('[data-id]').dataset.id;
+    return {
+      noteId: isNote ? id : null,
+      selector: isNote ? `${where} [data-note="${id}"] .note-text` : `${where} [data-id="${id}"] .task-notes`,
+      s: a.selectionStart, e: a.selectionEnd,
+    };
+  }
 
   function render() {
-    // Preserva o cursor se o usuário estiver escrevendo numa anotação
-    const a = document.activeElement;
-    const focus = a && a.matches && a.matches('.note-text')
-      ? { id: a.closest('[data-note]').dataset.note, where: $('#dayPanel').contains(a) ? '#dayPanel' : '#notesList', s: a.selectionStart, e: a.selectionEnd }
-      : null;
+    const focus = captureFocus();
 
-    pruneEmptyNotes(focus && focus.id);
+    pruneEmptyNotes(focus && focus.noteId);
     renderView();
     renderSummary();
     renderList();
@@ -574,7 +627,7 @@
     autosizeAll();
 
     if (focus) {
-      const el = $(`${focus.where} [data-note="${focus.id}"] .note-text`);
+      const el = $(focus.selector);
       if (el) { el.focus(); el.setSelectionRange(focus.s, focus.e); }
     }
   }
@@ -634,12 +687,7 @@
       const noteId = el.closest('[data-note]')?.dataset.note;
       switch (el.dataset.nact) {
         case 'del': deleteNote(noteId); break;
-        case 'goto': {
-          const n = noteById(noteId);
-          if (n && n.date) { switchView('agenda'); selectDay(n.date); }
-          break;
-        }
-        case 'new-day': createNote(ui.selDay, '#dayPanel'); break;
+        case 'new-loose': createLooseNote(); break;
       }
       return;
     }
@@ -654,6 +702,7 @@
       }
       case 'edit': openEdit(id); break;
       case 'toggle-done': ui.showDone = !ui.showDone; renderList(); break;
+      case 'toggle-done-notes': ui.showDoneNotes = !ui.showDoneNotes; renderNotes(); autosizeAll(); break;
       case 'clear-done': clearDone(); break;
       case 'day': selectDay(el.dataset.date); break;
     }
@@ -682,32 +731,35 @@
   /* =========================================================
    *  Anotações — eventos (servem para a aba Anotações e para a Agenda)
    * ======================================================= */
-  let noteSaveTimer;
+  let noteSaveTimer, taskSaveTimer;
 
+  // Escrever não redesenha a tela (o cursor não pula); só salva com um pequeno atraso
   document.addEventListener('input', e => {
-    if (!e.target.matches('.note-text')) return;
-    const n = noteById(e.target.closest('[data-note]').dataset.note);
-    if (!n) return;
-    const wasEmpty = !n.text.trim();
-    n.text = e.target.value;
-    n.updated = Date.now();
-    autosize(e.target);
-    if (wasEmpty !== !n.text.trim()) renderCalendar();   // aparece/some a marcação no calendário
-    clearTimeout(noteSaveTimer);
-    noteSaveTimer = setTimeout(saveNotes, 300);
+    if (e.target.matches('.task-notes')) {
+      const t = tasks.find(x => x.id === e.target.closest('[data-id]').dataset.id);
+      if (!t) return;
+      const wasEmpty = !t.notes.trim();
+      t.notes = e.target.value;
+      autosize(e.target);
+      if (wasEmpty !== !t.notes.trim()) renderCalendar();   // ícone de anotação na agenda
+      clearTimeout(taskSaveTimer);
+      taskSaveTimer = setTimeout(save, 300);
+      return;
+    }
+    if (e.target.matches('.note-text')) {
+      const n = noteById(e.target.closest('[data-note]').dataset.note);
+      if (!n) return;
+      n.text = e.target.value;
+      n.updated = Date.now();
+      autosize(e.target);
+      clearTimeout(noteSaveTimer);
+      noteSaveTimer = setTimeout(saveNotes, 300);
+    }
   });
 
-  // Mudar a data de uma anotação: atualiza o rótulo e o calendário sem redesenhar o cartão
   document.addEventListener('change', e => {
-    if (!e.target.matches('[data-nact="date"]')) return;
-    const card = e.target.closest('[data-note]');
-    const n = noteById(card.dataset.note);
-    if (!n) return;
-    n.date = e.target.value || null;
-    n.updated = Date.now();
-    saveNotes();
-    $('.note-when', card).textContent = fmtNoteDate(n.date);
-    renderCalendar();
+    if (!e.target.matches('[data-nact="link"]') || !e.target.value) return;
+    linkNote(e.target.closest('[data-note]').dataset.note, e.target.value);
   });
 
   document.addEventListener('focusout', e => {
@@ -716,12 +768,21 @@
     }
   });
 
-  $('#nAdd').addEventListener('click', () => createNote($('#nDate').value || null, '#notesList'));
   $('#nSearch').addEventListener('input', e => { ui.noteSearch = e.target.value; renderNotes(); autosizeAll(); });
 
+  $('#notesFilter').addEventListener('click', e => {
+    const b = e.target.closest('button[data-nf]');
+    if (!b) return;
+    ui.notesOnlyWith = b.dataset.nf === 'com';
+    $$('#notesFilter button').forEach(x => x.classList.toggle('sel', x === b));
+    renderNotes();
+    autosizeAll();
+  });
+
   // Garante que nada digitado se perca ao fechar a página
-  window.addEventListener('pagehide', saveNotes);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNotes(); });
+  const flush = () => { save(); saveNotes(); };
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 
   /* =========================================================
    *  Agenda
@@ -888,14 +949,15 @@
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
     if (!typing && (e.key === 'n' || e.key === '/')) {
       e.preventDefault();
-      if (ui.view === 'notas') switchView('lista');
       qText.focus();
     }
   });
 
   window.addEventListener('storage', e => {
+    const writing = document.activeElement && document.activeElement.matches('.note-text, .task-notes');
+    if (writing) return;   // não atrapalha quem está digitando; atualiza na próxima ação
     if (e.key === KEY_TASKS) { tasks = sanitizeTasks(store.get(KEY_TASKS, [])); render(); }
-    if (e.key === KEY_NOTES && !(document.activeElement && document.activeElement.matches('.note-text'))) {
+    if (e.key === KEY_NOTES) {
       notes = sanitizeNotes(store.get(KEY_NOTES, []));
       render();
     }
@@ -914,5 +976,5 @@
   setPick($('#qPrio'), ui.qPrio);
   if (ui.view === 'agenda') qDate.value = ui.selDay;
   render();
-  if (ui.view !== 'notas' && window.matchMedia('(min-width: 721px)').matches) qText.focus();
+  if (window.matchMedia('(min-width: 721px)').matches) qText.focus();
 })();
