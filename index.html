@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#4f46e5">
+  <title>Demandas</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">✓</span>
+      <h1>Demandas</h1>
+    </div>
+
+    <nav class="tabs" aria-label="Seções">
+      <button class="tab" data-view="lista">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>
+        <span>Tarefas</span>
+      </button>
+      <button class="tab" data-view="agenda">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+        <span>Agenda</span>
+      </button>
+      <button class="tab" data-view="notas">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4M8 13h8M8 17h5"/></svg>
+        <span>Anotações</span>
+      </button>
+    </nav>
+
+    <div class="top-actions">
+      <button id="btnExport" class="icon-btn" title="Baixar backup (JSON)" aria-label="Baixar backup">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+      </button>
+      <label class="icon-btn" title="Restaurar backup (JSON)" aria-label="Restaurar backup">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"/></svg>
+        <input type="file" id="fileImport" accept="application/json,.json" hidden>
+      </label>
+    </div>
+  </header>
+
+  <main>
+    <!-- Entrada rápida: sempre visível -->
+    <form id="quickForm" class="quickadd card" autocomplete="off">
+      <input id="qText" class="q-text" placeholder="O que precisa fazer?  ex: Enviar relatório sexta !alta" aria-label="Nova tarefa" required>
+      <div class="qa-row">
+        <input type="date" id="qDate" aria-label="Data de entrega">
+        <div class="prio-pick" id="qPrio" role="radiogroup" aria-label="Prioridade">
+          <button type="button" data-p="alta" role="radio">Alta</button>
+          <button type="button" data-p="media" role="radio">Média</button>
+          <button type="button" data-p="baixa" role="radio">Baixa</button>
+        </div>
+        <button type="submit" class="btn-primary">Adicionar</button>
+      </div>
+      <div id="qPreview" class="qa-preview" aria-live="polite"></div>
+    </form>
+
+    <!-- Lista de tarefas -->
+    <section id="view-lista" class="view">
+      <div class="toolbar">
+        <input type="search" id="search" placeholder="Buscar…" aria-label="Buscar tarefas">
+        <div class="chips" id="prioFilter" role="radiogroup" aria-label="Filtrar por prioridade">
+          <button data-f="todas" class="sel">Todas</button>
+          <button data-f="alta">Alta</button>
+          <button data-f="media">Média</button>
+          <button data-f="baixa">Baixa</button>
+        </div>
+      </div>
+      <p id="summary" class="summary"></p>
+      <div id="lista"></div>
+    </section>
+
+    <!-- Agenda / calendário -->
+    <section id="view-agenda" class="view">
+      <div class="cal-head">
+        <button class="icon-btn" id="calPrev" aria-label="Mês anterior">‹</button>
+        <h2 id="calTitle"></h2>
+        <button class="icon-btn" id="calNext" aria-label="Próximo mês">›</button>
+        <button class="btn-ghost" id="calToday">Hoje</button>
+      </div>
+      <div class="cal card">
+        <div class="cal-weekdays">
+          <span>Dom</span><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span>
+        </div>
+        <div id="calGrid" class="cal-grid"></div>
+      </div>
+      <div id="dayPanel" class="day-panel"></div>
+    </section>
+
+    <!-- Bloco de anotações (cada anotação pode ter uma data) -->
+    <section id="view-notas" class="view">
+      <div class="notes-head">
+        <h2>Anotações</h2>
+        <span class="muted small">Salvas automaticamente</span>
+      </div>
+      <div class="note-composer card">
+        <label class="note-date" title="Data da anotação (opcional)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+          <input type="date" id="nDate" aria-label="Data da nova anotação (opcional)">
+        </label>
+        <button type="button" id="nAdd" class="btn-primary">+ Nova anotação</button>
+        <input type="search" id="nSearch" placeholder="Buscar nas anotações…" aria-label="Buscar nas anotações">
+      </div>
+      <div id="notesList"></div>
+    </section>
+  </main>
+
+  <!-- Edição de tarefa -->
+  <dialog id="editDlg">
+    <form method="dialog" id="editForm">
+      <h2>Editar tarefa</h2>
+      <label class="field">
+        <span>Tarefa</span>
+        <input id="eTitle" required>
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>Entrega</span>
+          <input type="date" id="eDate">
+        </label>
+        <div class="field">
+          <span>Prioridade</span>
+          <div class="prio-pick" id="ePrio" role="radiogroup" aria-label="Prioridade">
+            <button type="button" data-p="alta" role="radio">Alta</button>
+            <button type="button" data-p="media" role="radio">Média</button>
+            <button type="button" data-p="baixa" role="radio">Baixa</button>
+          </div>
+        </div>
+      </div>
+      <label class="field">
+        <span>Anotações</span>
+        <textarea id="eNotes" rows="5" placeholder="Detalhes, contatos, links…"></textarea>
+      </label>
+      <footer>
+        <button type="button" id="eDelete" class="btn-danger">Excluir</button>
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate class="btn-ghost">Cancelar</button>
+        <button value="save" class="btn-primary">Salvar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
