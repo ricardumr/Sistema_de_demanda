@@ -1,0 +1,3 @@
+# Banco de dados e backups automáticos (ficam só no computador que roda o servidor)
+data/
+node_modules/
