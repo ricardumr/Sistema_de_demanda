@@ -1,4 +1,4 @@
-// Senhas, sessões e limite de tentativas de login.
+// Senhas, sessões e os números do limite de tentativas.
 import crypto from 'node:crypto';
 
 const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
@@ -37,27 +37,16 @@ export function parseCookies(header = '') {
   return out;
 }
 
-export const sessionCookie = (token, maxAgeMs) =>
-  `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(maxAgeMs / 1000)}`;
-export const clearCookie = () => `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+// secure: só envia o cookie por https (na Vercel sempre; no servidor local, http comum)
+export const sessionCookie = (token, maxAgeMs, secure = false) =>
+  `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(maxAgeMs / 1000)}${secure ? '; Secure' : ''}`;
+export const clearCookie = (secure = false) => `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure ? '; Secure' : ''}`;
 
-// ---- limite de tentativas (por IP) ----
-const WINDOW_MS = 15 * 60e3;
-const MAX_FAILS = 8;
-const fails = new Map();
-
-export function loginWaitMinutes(key) {
-  const f = fails.get(key);
-  if (!f) return 0;
-  if (Date.now() - f.first > WINDOW_MS) { fails.delete(key); return 0; }
-  return f.count >= MAX_FAILS ? Math.max(1, Math.ceil((f.first + WINDOW_MS - Date.now()) / 60e3)) : 0;
-}
-export function loginFailed(key) {
-  const f = fails.get(key);
-  if (!f || Date.now() - f.first > WINDOW_MS) fails.set(key, { first: Date.now(), count: 1 });
-  else f.count++;
-}
-export const loginSucceeded = key => fails.delete(key);
+// Limites de tentativas (contados no banco, ver Store.attempts)
+export const LOGIN_WINDOW_MS = 15 * 60e3;
+export const MAX_LOGIN_FAILS = 8;
+export const SIGNUP_WINDOW_MS = 60 * 60e3;
+export const MAX_SIGNUPS = 10;
 
 export function validUsername(u) {
   return typeof u === 'string' && /^[a-z0-9._-]{2,32}$/i.test(u);

@@ -52,25 +52,29 @@ function client() {
 
 const ana = client();
 const bruno = client();
-let anaId, brunoId;
+const carla = client();
+let anaId, brunoId, carlaId;
 
-test('primeiro acesso cria a conta e depois exige login', async () => {
+test('cada pessoa cria a própria conta e depois entra com login', async () => {
   let r = await ana('GET', '/api/session');
   assert.equal(r.status, 401);
   assert.equal(r.data.setup, true);
 
-  r = await ana('POST', '/api/setup', { name: 'Ana Souza', username: 'Ana', password: 'segredo1' });
+  r = await ana('POST', '/api/signup', { name: 'Ana Souza', username: 'Ana', password: 'segredo1' });
   assert.equal(r.status, 200);
   assert.equal(r.data.user.username, 'ana');
   anaId = r.data.user.id;
 
-  r = await bruno('POST', '/api/setup', { name: 'Intruso', username: 'x1', password: 'segredo1' });
-  assert.equal(r.status, 403, 'setup só funciona com o banco vazio');
+  r = await bruno('POST', '/api/signup', { name: 'Outra Ana', username: 'ANA', password: 'segredo1' });
+  assert.equal(r.status, 409, 'usuário repetido (sem diferença de maiúsculas)');
 
-  r = await ana('POST', '/api/users', { name: 'Bruno Lima', username: 'bruno', password: 'outrasenha' });
+  r = await bruno('POST', '/api/signup', { name: 'Bruno Lima', username: 'bruno', password: 'outrasenha' });
   assert.equal(r.status, 200);
   brunoId = r.data.user.id;
+  r = await carla('POST', '/api/signup', { name: 'Carla Dias', username: 'carla', password: 'senha123' });
+  carlaId = r.data.user.id;
 
+  r = await bruno('POST', '/api/logout', {});
   r = await bruno('GET', '/api/data');
   assert.equal(r.status, 401);
   r = await bruno('POST', '/api/login', { username: 'bruno', password: 'errada' });
@@ -79,7 +83,123 @@ test('primeiro acesso cria a conta e depois exige login', async () => {
   assert.equal(r.status, 200);
   r = await bruno('GET', '/api/data');
   assert.equal(r.status, 200);
-  assert.deepEqual(r.data.users.map(u => u.name), ['Ana Souza', 'Bruno Lima']);
+  assert.deepEqual(r.data.users.map(u => u.name), ['Bruno Lima'], 'sem amigos, só vê a si mesmo');
+});
+
+test('pedido de amizade: enviar, aceitar, recusar e desfazer', async () => {
+  let r = await ana('POST', '/api/friends', { username: 'ninguem' });
+  assert.equal(r.status, 404);
+  r = await ana('POST', '/api/friends', { username: 'ana' });
+  assert.equal(r.status, 400, 'não pode adicionar a si mesma');
+
+  r = await ana('POST', '/api/friends', { username: '@Bruno' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.status, 'pending');
+  r = await ana('POST', '/api/friends', { username: 'bruno' });
+  assert.equal(r.status, 409, 'pedido repetido');
+
+  r = await bruno('GET', '/api/data');
+  assert.deepEqual(r.data.requests.incoming.map(u => u.id), [anaId]);
+  assert.deepEqual(r.data.friends, []);
+  r = await ana('GET', '/api/data');
+  assert.deepEqual(r.data.requests.outgoing.map(u => u.id), [brunoId]);
+
+  r = await ana('POST', `/api/friends/${brunoId}/accept`, {});
+  assert.equal(r.status, 404, 'quem pediu não aceita o próprio pedido');
+  r = await bruno('POST', `/api/friends/${anaId}/accept`, {});
+  assert.equal(r.status, 200);
+  r = await ana('GET', '/api/data');
+  assert.deepEqual(r.data.friends.map(u => u.id), [brunoId]);
+  assert.deepEqual(r.data.requests, { incoming: [], outgoing: [] });
+
+  // Carla pede, Ana recusa
+  r = await carla('POST', '/api/friends', { username: 'ana' });
+  r = await ana('DELETE', `/api/friends/${carlaId}`, {});
+  assert.equal(r.status, 200);
+  r = await carla('GET', '/api/data');
+  assert.deepEqual(r.data.requests.outgoing, []);
+
+  // Pedido cruzado vira amizade na hora
+  r = await carla('POST', '/api/friends', { username: 'bruno' });
+  r = await bruno('POST', '/api/friends', { username: 'carla' });
+  assert.equal(r.data.status, 'accepted');
+});
+
+test('demanda compartilhada aparece para os dois; a não compartilhada, só para quem criou', async () => {
+  let r = await ana('POST', '/api/items', { title: 'Orçamento da loja', members: [brunoId, carlaId], assignees: [brunoId, carlaId] });
+  const shared = r.data.item;
+  assert.deepEqual(shared.members, [anaId, brunoId], 'Carla não é amiga da Ana: fica de fora');
+  assert.deepEqual(shared.assignees, [brunoId], 'responsável precisa ser membro');
+  assert.equal(shared.createdBy, anaId);
+
+  r = await ana('POST', '/api/items', { title: 'Só minha' });
+  const mine = r.data.item;
+  assert.deepEqual(mine.members, [anaId]);
+
+  r = await bruno('GET', '/api/data');
+  const ids = r.data.items.map(i => i.id);
+  assert.ok(ids.includes(shared.id));
+  assert.ok(!ids.includes(mine.id));
+  r = await carla('GET', '/api/data');
+  assert.ok(!r.data.items.some(i => i.id === shared.id));
+
+  // Quem não é membro não lê, não edita, não comenta
+  r = await carla('PATCH', `/api/items/${mine.id}`, { title: 'invadido' });
+  assert.equal(r.status, 404);
+  r = await carla('GET', `/api/items/${shared.id}/activity`);
+  assert.equal(r.status, 404);
+  r = await carla('POST', `/api/items/${shared.id}/comments`, { text: 'oi' });
+  assert.equal(r.status, 404);
+
+  // Membro edita e comenta; mudança vale para os dois
+  r = await bruno('PATCH', `/api/items/${shared.id}`, { status: 'andamento', notes: 'Levar portfólio' });
+  assert.equal(r.status, 200);
+  r = await ana('GET', '/api/data');
+  assert.equal(r.data.items.find(i => i.id === shared.id).notes, 'Levar portfólio');
+
+  // Só quem criou muda o compartilhamento e exclui
+  r = await bruno('PATCH', `/api/items/${shared.id}`, { members: [] });
+  assert.equal(r.status, 403);
+  r = await bruno('DELETE', `/api/items/${shared.id}`, {});
+  assert.equal(r.status, 403);
+  r = await ana('POST', `/api/items/${shared.id}/leave`, {});
+  assert.equal(r.status, 400, 'quem criou não sai, exclui');
+
+  // Ana tira o Bruno: ele deixa de ver e sai dos responsáveis
+  r = await ana('PATCH', `/api/items/${mine.id}`, { members: [anaId, brunoId] });
+  assert.deepEqual(r.data.item.members, [anaId, brunoId]);
+  r = await ana('PATCH', `/api/items/${mine.id}`, { members: [anaId], assignees: [brunoId] });
+  assert.deepEqual(r.data.item.members, [anaId]);
+  assert.deepEqual(r.data.item.assignees, []);
+  r = await bruno('GET', '/api/data');
+  assert.ok(!r.data.items.some(i => i.id === mine.id));
+
+  // Bruno sai da compartilhada por conta própria
+  r = await bruno('POST', `/api/items/${shared.id}/leave`, {});
+  assert.equal(r.status, 200);
+  r = await bruno('GET', '/api/data');
+  assert.ok(!r.data.items.some(i => i.id === shared.id));
+  r = await ana('GET', '/api/data');
+  const after = r.data.items.find(i => i.id === shared.id);
+  assert.deepEqual(after.members, [anaId]);
+  assert.deepEqual(after.assignees, []);
+  r = await ana('GET', `/api/items/${shared.id}/activity`);
+  assert.ok(r.data.history.some(h => h.action === 'leave' && h.userId === brunoId));
+});
+
+test('desfazer amizade não tira ninguém dos itens já compartilhados', async () => {
+  let r = await bruno('POST', '/api/items', { title: 'Projeto com Carla', members: [carlaId] });
+  const id = r.data.item.id;
+  r = await carla('DELETE', `/api/friends/${brunoId}`, {});
+  assert.equal(r.status, 200);
+  r = await carla('GET', '/api/data');
+  assert.ok(r.data.items.some(i => i.id === id));
+  assert.ok(r.data.users.some(u => u.id === brunoId), 'continua vendo o nome de quem divide o item');
+  // Bruno ainda consegue manter a Carla (já era membro), mas não adicionar quem não é amigo
+  r = await bruno('PATCH', `/api/items/${id}`, { members: [carlaId, anaId] });
+  assert.deepEqual(r.data.item.members, [brunoId, carlaId, anaId]);
+  r = await bruno('PATCH', `/api/items/${id}`, { members: [] });
+  assert.deepEqual(r.data.item.members, [brunoId]);
 });
 
 test('proteções: JSON obrigatório e outra origem bloqueada', async () => {
@@ -93,7 +213,7 @@ test('proteções: JSON obrigatório e outra origem bloqueada', async () => {
 
 test('cria, valida e edita demanda com histórico', async () => {
   let r = await ana('POST', '/api/items', {
-    title: '  Relatório mensal  ', date: '2026-02-30', start: '25:00', prio: 'xx',
+    title: '  Relatório mensal  ', date: '2026-02-30', start: '25:00', prio: 'xx', members: [brunoId],
     assignees: [anaId, 999], tags: ['#Financeiro', 'financeiro', ''], checklist: [{ text: 'Coletar dados' }, { text: '  ' }],
   });
   assert.equal(r.status, 200);
@@ -108,6 +228,7 @@ test('cria, valida e edita demanda com histórico', async () => {
 
   r = await bruno('PATCH', `/api/items/${it.id}`, { date: '2026-12-10', status: 'andamento', assignees: [brunoId] });
   assert.equal(r.data.item.status, 'andamento');
+  assert.deepEqual(r.data.item.assignees, [brunoId]);
   r = await ana('GET', `/api/items/${it.id}/activity`);
   const upd = r.data.history.find(h => h.action === 'update');
   assert.deepEqual(upd.detail.date, [null, '2026-12-10']);
@@ -142,11 +263,11 @@ test('concluir demanda que se repete avança para a próxima e o desfazer volta'
 
 test('reunião: editar só uma ocorrência separa da série', async () => {
   let r = await ana('POST', '/api/items', {
-    kind: 'reuniao', title: 'Daily', date: '2026-12-07', start: '09:00', end: '09:15',
+    kind: 'reuniao', title: 'Daily', date: '2026-12-07', start: '09:00', end: '09:15', members: [brunoId],
     recur: { freq: 'weekly', interval: 1, days: [1, 2, 3, 4, 5] },
   });
   const series = r.data.item;
-  r = await ana('POST', `/api/items/${series.id}/detach`, { date: '2026-12-09', fields: { start: '10:00', end: '10:30', notes: 'Ata do dia 9' } });
+  r = await bruno('POST', `/api/items/${series.id}/detach`, { date: '2026-12-09', fields: { start: '10:00', end: '10:30', notes: 'Ata do dia 9' } });
   assert.equal(r.status, 200);
   assert.deepEqual(r.data.series.skip, ['2026-12-09']);
   assert.equal(r.data.item.date, '2026-12-09');
@@ -154,10 +275,12 @@ test('reunião: editar só uma ocorrência separa da série', async () => {
   assert.equal(r.data.item.recur, null);
   assert.equal(r.data.item.seriesId, series.id);
   assert.equal(r.data.item.title, 'Daily');
+  assert.equal(r.data.item.createdBy, anaId, 'a ocorrência separada continua de quem criou a série');
+  assert.deepEqual(r.data.item.members, [anaId, brunoId]);
 });
 
 test('excluir, restaurar e comentários', async () => {
-  let r = await ana('POST', '/api/items', { title: 'Temporária' });
+  let r = await ana('POST', '/api/items', { title: 'Temporária', members: [brunoId] });
   const id = r.data.item.id;
   r = await ana('DELETE', `/api/items/${id}`, {});
   assert.equal(r.status, 200);
@@ -195,6 +318,16 @@ test('importa o backup da versão antiga (só navegador)', async () => {
   assert.equal(a.createdAt, 1700000000000);
   assert.equal(imported.find(i => i.id === 'old-task-2').status, 'concluida');
   assert.equal(r.data.notes.filter(n => n.id === 'old-note-1').length, 1);
+
+  r = await carla('GET', '/api/data');
+  assert.ok(!r.data.items.some(i => i.id.startsWith('old-task')), 'importado é só de quem importou');
+  assert.ok(!r.data.notes.some(n => n.id === 'old-note-1'), 'anotação solta é só de quem escreveu');
+  r = await carla('POST', '/api/import', { items: [{ id: 'old-task-1', title: 'Sobrescrever' }] });
+  assert.deepEqual(r.data, { items: 1, notes: 0 });
+  r = await ana('GET', '/api/data');
+  assert.equal(r.data.items.find(i => i.id === 'old-task-1').title, 'Pagar boleto', 'item de outra pessoa não é tocado');
+  r = await carla('PATCH', '/api/notes/old-note-1', { text: 'x' });
+  assert.equal(r.status, 404);
 });
 
 test('troca de senha exige a senha atual e logout encerra a sessão', async () => {

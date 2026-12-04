@@ -32,6 +32,7 @@
       </label>
       <p id="authError" class="form-error" role="alert"></p>
       <button class="btn-primary" id="authSubmit">Entrar</button>
+      <p class="auth-switch"><span id="authSwitchText"></span> <button type="button" class="btn-link" id="authSwitch"></button></p>
     </form>
   </section>
 
@@ -73,6 +74,7 @@
         <div class="menu-wrap">
           <button id="btnMenu" class="avatar-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" aria-label="Menu da conta">
             <span id="meAvatar" class="avatar"></span>
+            <span id="reqDot" class="req-dot" hidden></span>
           </button>
           <div id="menu" class="menu card" role="menu" hidden>
             <div class="menu-head"><b id="meName"></b><span id="meUser" class="muted small"></span></div>
@@ -82,8 +84,8 @@
               <input type="file" id="fileImport" accept="application/json,.json" hidden>
             </label>
             <hr>
+            <button role="menuitem" type="button" data-menu="friends">Amigos <span id="friendsBadge" class="menu-badge" hidden></span></button>
             <button role="menuitem" type="button" data-menu="account">Minha conta</button>
-            <button role="menuitem" type="button" data-menu="adduser">Adicionar usuário</button>
             <hr>
             <button role="menuitem" type="button" data-menu="logout">Sair</button>
           </div>
@@ -290,6 +292,12 @@
             </div>
           </div>
 
+          <div class="field share-field">
+            <span id="eShareLabel">Compartilhar com</span>
+            <div id="eShare" class="people-pick" role="group" aria-labelledby="eShareLabel"></div>
+            <p id="eShareHint" class="muted small share-hint"></p>
+          </div>
+
           <div class="field">
             <span id="ePeopleLabel">Responsáveis</span>
             <div id="ePeople" class="people-pick" role="group" aria-labelledby="ePeopleLabel"></div>
@@ -351,7 +359,30 @@
     </form>
   </dialog>
 
-  <!-- Conta: dados, senha e novo usuário -->
+  <!-- Amigos: adicionar pelo usuário, pedidos recebidos e enviados -->
+  <dialog id="friendsDlg" class="dlg-small" aria-labelledby="frTitle">
+    <div class="friends">
+      <header class="dlg-head">
+        <h2 id="frTitle">Amigos</h2>
+        <span class="spacer"></span>
+        <button type="button" class="icon-btn" data-dlg-close aria-label="Fechar">×</button>
+      </header>
+      <form id="friendAddForm" class="friend-add" novalidate autocomplete="off">
+        <label class="field">
+          <span>Adicionar pelo usuário</span>
+          <span class="friend-add-row">
+            <input id="friendUser" autocapitalize="none" spellcheck="false" maxlength="33" placeholder="ex: ana">
+            <button class="btn-primary" id="friendAddBtn">Adicionar</button>
+          </span>
+        </label>
+        <p id="friendError" class="form-error" role="alert"></p>
+        <p class="muted small">Seu usuário é <b id="myUsername"></b>. Passe para a pessoa te adicionar.</p>
+      </form>
+      <div id="friendsBody" class="friends-body"></div>
+    </div>
+  </dialog>
+
+  <!-- Conta: nome e senha -->
   <dialog id="accountDlg" class="dlg-small">
     <form id="accountForm" novalidate>
       <h2 id="accTitle"></h2>

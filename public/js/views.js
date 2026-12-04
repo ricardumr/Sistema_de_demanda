@@ -1,7 +1,7 @@
 // Desenho das telas: Lista, Agenda (mês/semana/dia), Quadro e Anotações.
 import {
   S, userById, isDone, isMeeting, userColor, allTags, passesFilter, durationOf,
-  entriesInRange, listEntries, byWhen, matchesSearch,
+  entriesInRange, listEntries, byWhen, matchesSearch, isShared, sharedLabel,
 } from './state.js';
 import {
   $, $$, esc, norm, cap, firstLine, todayS, nowMinutes, fmtDate, fmtShort, fmtLong, fmtTime,
@@ -21,6 +21,7 @@ export const ICON = {
   people: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/></svg>',
   check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
   pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
+  share: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
   video: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></svg>',
 };
 
@@ -31,6 +32,7 @@ export function avatarHTML(id, extra = '') {
   return `<span class="avatar c${userColor(id)} ${extra}" title="${esc(u.name)}">${esc(initials(u.name))}</span>`;
 }
 const peopleHTML = it => (it.assignees.length ? `<span class="people">${it.assignees.map(id => avatarHTML(id)).join('')}</span>` : '');
+const sharedHTML = it => (isShared(it) ? `<span class="shared" title="${esc(sharedLabel(it))}" aria-label="${esc(sharedLabel(it))}">${ICON.share}</span>` : '');
 export const tagHTML = t => `<span class="tag" style="--h:${tagHue(t)}">#${esc(t)}</span>`;
 
 function locationHTML(loc) {
@@ -74,6 +76,7 @@ export function itemHTML({ it, date }, { withNotes = false } = {}) {
   const when = date ? fmtDate(date) + (it.start ? ` · ${fmtTime(it.start, it.end)}` : '') : (withNotes ? 'Sem data' : '');
   if (when) meta.push(`<span class="due">${ICON.cal}${esc(when)}</span>`);
   if (it.recur) meta.push(`<span class="ico" title="${esc(describeRule(it.recur, it.date))}">${ICON.repeat}</span>`);
+  meta.push(sharedHTML(it));
   if (meeting && it.location) meta.push(locationHTML(it.location));
   if (!meeting && it.requester) meta.push(`<span class="req" title="Solicitante">de ${esc(it.requester)}</span>`);
   meta.push(checklistHTML(it));
@@ -362,6 +365,7 @@ function cardHTML(it) {
   const meta = [`<span class="badge prio-${it.prio}">${PRIO_LABEL[it.prio]}</span>`];
   if (it.date) meta.push(`<span class="due${overdue ? ' late' : ''}">${ICON.cal}${esc(fmtDate(it.date))}${it.start ? ` · ${it.start}` : ''}</span>`);
   if (it.recur) meta.push(`<span class="ico" title="${esc(describeRule(it.recur, it.date))}">${ICON.repeat}</span>`);
+  meta.push(sharedHTML(it));
   meta.push(checklistHTML(it));
   if (it.notes.trim()) meta.push(`<span class="has-notes" title="Tem anotações">${ICON.note}</span>`);
   const foot = it.tags.length || it.assignees.length
@@ -448,15 +452,18 @@ function renderNotes() {
 let filterSig = '';
 function renderFilterOptions() {
   const tags = allTags();
-  const sig = JSON.stringify([S.users, S.me?.id, tags]);
+  const anyShared = S.items.some(isShared);
+  const sig = JSON.stringify([S.users, S.me?.id, tags, anyShared]);
   if (sig !== filterSig) {
     filterSig = sig;
     $('#fPeople').innerHTML = '<option value="">Todas as pessoas</option>' +
       S.users.map(u => `<option value="${u.id}">${u.id === S.me?.id ? 'Comigo' : `Com ${esc(u.name.split(/\s+/)[0])}`}</option>`).join('') +
-      '<option value="none">Sem responsável</option>';
+      '<option value="none">Sem responsável</option>' +
+      (anyShared ? '<option value="shared">Compartilhadas</option><option value="private">Só minhas (não compartilhadas)</option>' : '');
     $('#fTag').innerHTML = '<option value="">Todas as etiquetas</option>' + tags.map(t => `<option value="${esc(t)}">#${esc(t)}</option>`).join('');
   }
   if (S.filters.tag && !tags.includes(S.filters.tag)) S.filters.tag = '';
+  if (!anyShared && ['shared', 'private'].includes(S.filters.people)) S.filters.people = '';
   $('#fPeople').value = S.filters.people;
   $('#fTag').value = S.filters.tag;
   $('#fTag').hidden = !tags.length;
@@ -469,6 +476,11 @@ function renderMe() {
   av.className = `avatar c${userColor(S.me.id)}`;
   $('#meName').textContent = S.me.name;
   $('#meUser').textContent = `@${S.me.username}`;
+  const n = S.requests.incoming.length;
+  $('#reqDot').hidden = !n;
+  $('#friendsBadge').hidden = !n;
+  $('#friendsBadge').textContent = n;
+  $('#btnMenu').setAttribute('aria-label', n ? `Menu da conta (${n} pedido(s) de amizade)` : 'Menu da conta');
 }
 
 function renderView() {

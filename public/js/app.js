@@ -1,14 +1,15 @@
 // Ponto de entrada: login, sincronização em tempo real e todos os eventos da tela.
-import { S, itemById, isMeeting, isDone, durationOf, passesFilter } from './state.js';
+import { S, itemById, isMeeting, isDone, durationOf, passesFilter, quickPeople, isOwner } from './state.js';
 import { $, $$, esc, toast, todayS, fmtDate, uid, download, PRIO_LABEL } from './util.js';
 import { addDays, toMin, fromMin, toICS, pad } from './recur.js';
 import { parseQuick } from './parse.js';
-import { api, connectEvents, setUnauthorizedHandler, clientId } from './api.js';
+import { api, startPolling, setUnauthorizedHandler } from './api.js';
 import { render, autosize, updateNowLine, HOUR_H } from './views.js';
 import * as A from './actions.js';
 import { openNew, openEdit, openAccount, initDialog, refreshActivityIfOpen } from './dialog.js';
 import { startReminders, toggleReminders, bellState } from './reminders.js';
 import { initDashboardEvents } from './painel.js';
+import { initFriends, openFriends, renderFriends } from './friends.js';
 
 const PRIO_CYCLE = { alta: 'media', media: 'baixa', baixa: 'alta' };
 const qText = $('#qText'), qDate = $('#qDate'), qTime = $('#qTime'), qPreview = $('#qPreview');
@@ -29,21 +30,25 @@ function showBoot(msg, retry = false) {
   $('#bootRetry')?.addEventListener('click', () => { showBoot('Carregando…'); boot(); });
 }
 
-function showAuth(setup) {
-  authMode = setup ? 'setup' : 'login';
+// signup: criar conta (também no primeiro acesso, com o banco vazio)
+function showAuth(signup) {
+  authMode = signup ? 'signup' : 'login';
   $('#boot').hidden = true;
   $('#app').hidden = true;
   $('#auth').hidden = false;
-  $('#authNameField').hidden = !setup;
-  $('#authName').required = setup;
-  $('#authIntro').textContent = setup
-    ? 'Primeiro acesso: crie a sua conta. Depois, no menu (canto superior direito) › Adicionar usuário, você cadastra a outra pessoa.'
+  $('#authNameField').hidden = !signup;
+  $('#authName').required = signup;
+  $('#authIntro').textContent = signup
+    ? 'Crie a sua conta. Depois, em Amigos, adicione as pessoas com quem quer dividir demandas.'
     : 'Entre com seu usuário e senha.';
-  $('#authSubmit').textContent = setup ? 'Criar conta e entrar' : 'Entrar';
-  $('#authPass').autocomplete = setup ? 'new-password' : 'current-password';
+  $('#authSubmit').textContent = signup ? 'Criar conta e entrar' : 'Entrar';
+  $('#authPass').autocomplete = signup ? 'new-password' : 'current-password';
+  $('#authSwitchText').textContent = signup ? 'Já tem conta?' : 'Não tem conta?';
+  $('#authSwitch').textContent = signup ? 'Entrar' : 'Criar conta';
   $('#authError').textContent = '';
-  (setup ? $('#authName') : $('#authUser')).focus();
+  (signup ? $('#authName') : $('#authUser')).focus();
 }
+$('#authSwitch').addEventListener('click', () => showAuth(authMode === 'login'));
 
 $('#authForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -52,8 +57,8 @@ $('#authForm').addEventListener('submit', async e => {
   $('#authError').textContent = '';
   try {
     const body = { username: $('#authUser').value.trim(), password: $('#authPass').value };
-    if (authMode === 'setup') body.name = $('#authName').value.trim();
-    const r = await api('POST', authMode === 'setup' ? '/api/setup' : '/api/login', body);
+    if (authMode === 'signup') body.name = $('#authName').value.trim();
+    const r = await api('POST', authMode === 'signup' ? '/api/signup' : '/api/login', body);
     S.me = r.user;
     $('#authPass').value = '';
     await startApp();
@@ -78,6 +83,9 @@ async function logout() {
   S.me = null;
   S.items = [];
   S.notes = [];
+  S.friends = [];
+  S.requests = { incoming: [], outgoing: [] };
+  for (const d of $$('dialog[open]')) d.close();
   showAuth(false);
 }
 
@@ -86,7 +94,7 @@ async function startApp() {
   $('#auth').hidden = true;
   $('#app').hidden = false;
   if (!(await A.refresh())) return;
-  if (!stopEvents) stopEvents = connectEvents({ onChange, onStatus });
+  if (!stopEvents) stopEvents = startPolling({ onChange, onStatus });
   if (!started) {
     started = true;
     startReminders(openEdit);
@@ -110,19 +118,19 @@ async function boot() {
 }
 
 /* =========================================================
- *  Tempo real: quando a outra pessoa muda algo, recarrega
+ *  Novidades: quando outra pessoa muda algo, recarrega
  * ======================================================= */
 let refreshTimer = null;
 let pendingRefresh = false;
 const typingNotes = () => !!document.activeElement?.matches?.('.note-text, .task-notes');
 
-function onChange(msg) {
-  if (msg.client === clientId) return;
+function onChange() {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(async () => {
     if (typingNotes()) { pendingRefresh = true; return; }   // não atrapalha quem está escrevendo
     await A.refresh();
     refreshActivityIfOpen();
+    renderFriends();
   }, 150);
 }
 
@@ -180,7 +188,7 @@ function syncQuick() {
 }
 
 function quickFields() {
-  const p = parseQuick(qText.value, { users: S.users });
+  const p = parseQuick(qText.value, { users: quickPeople() });
   const kind = p.kind || S.ui.qKind;
   const date = p.date || qDate.value || null;
   const start = p.start || qTime.value || null;
@@ -188,7 +196,7 @@ function quickFields() {
   if (kind === 'reuniao' && start && !end) end = fromMin(Math.min(toMin(start) + 60, 1439));
   return {
     kind, title: p.title, date, start, end, prio: p.prio || S.ui.qPrio,
-    tags: p.tags, assignees: p.people, remind: kind === 'reuniao' ? 10 : null,
+    tags: p.tags, assignees: p.people, members: p.people, remind: kind === 'reuniao' ? 10 : null,
   };
 }
 
@@ -203,7 +211,7 @@ function resetQuick() {
 
 function updatePreview() {
   if (!qText.value.trim()) { qPreview.innerHTML = ''; return; }
-  const p = parseQuick(qText.value, { users: S.users });
+  const p = parseQuick(qText.value, { users: quickPeople() });
   const parts = [];
   if (p.kind) parts.push('<span class="tag-p">Reunião</span>');
   if (p.date) parts.push(`<span class="tag-p">📅 ${esc(fmtDate(p.date))}</span>`);
@@ -365,7 +373,8 @@ document.addEventListener('click', e => {
     case 'toggle-done': S.ui.showDone = !S.ui.showDone; render(); break;
     case 'toggle-done-notes': S.ui.showDoneNotes = !S.ui.showDoneNotes; render(); break;
     case 'clear-done':
-      A.clearDone(S.items.filter(it => !isMeeting(it) && isDone(it) && passesFilter(it)).map(it => it.id));
+      // Só as minhas: as compartilhadas comigo só quem criou exclui
+      A.clearDone(S.items.filter(it => !isMeeting(it) && isDone(it) && isOwner(it) && passesFilter(it)).map(it => it.id));
       break;
     case 'day': selectDay(el.dataset.date); break;
     case 'goday': S.ui.selDay = el.dataset.date; setCalMode('dia'); break;
@@ -502,8 +511,8 @@ menu.addEventListener('click', e => {
       a.remove();
       break;
     }
-    case 'account': openAccount('account'); break;
-    case 'adduser': openAccount('adduser'); break;
+    case 'friends': openFriends(); break;
+    case 'account': openAccount(); break;
     case 'logout': logout(); break;
   }
 });
@@ -601,5 +610,10 @@ document.addEventListener('keydown', e => {
  *  Início
  * ======================================================= */
 initDialog();
+initFriends();
+A.setNewRequestHandler(list => {
+  const n = list[0].name.split(/\s+/)[0];
+  toast(list.length > 1 ? `${list.length} pedidos de amizade novos` : `${n} quer ser seu amigo`, openFriends, 'Ver');
+});
 initDashboardEvents(p => { S.ui.dashPerson = p; render(); });
 boot();

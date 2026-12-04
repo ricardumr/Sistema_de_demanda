@@ -1,6 +1,6 @@
 // Ações que alteram dados: atualizam a tela na hora e confirmam com o servidor.
 import { S, itemById, isMeeting, isDone } from './state.js';
-import { api } from './api.js';
+import { api, setKnownVersion } from './api.js';
 import { render } from './views.js';
 import { toast, fmtDate, fmtShort, uid } from './util.js';
 
@@ -20,14 +20,25 @@ export function fail(e) {
   refresh();
 }
 
+// Chamado quando chega um pedido de amizade novo (app.js liga ao diálogo de amigos)
+let onNewRequest = () => {};
+export const setNewRequestHandler = fn => { onNewRequest = fn; };
+
 export function applyData(d) {
   const localItemNotes = new Map(S.items.filter(it => pendingItemNotes.has(it.id)).map(it => [it.id, it.notes]));
   const localNotes = S.notes.filter(n => n._local || pendingNotes.has(n.id));
+  const firstLoad = S.version === 0 || S.me?.id !== d.me.id;
+  const knownRequests = new Set(S.requests.incoming.map(u => u.id));
   S.me = d.me;
   S.users = d.users;
+  S.friends = d.friends;
+  S.requests = d.requests;
+  const fresh = d.requests.incoming.filter(u => !knownRequests.has(u.id));
+  if (!firstLoad && fresh.length) onNewRequest(fresh);
   S.items = d.items.map(it => (localItemNotes.has(it.id) ? { ...it, notes: localItemNotes.get(it.id) } : it));
   S.completions = d.completions;
   S.version = d.version;
+  setKnownVersion(d.version);
   const localIds = new Set(localNotes.map(n => n.id));
   S.notes = [...localNotes, ...d.notes.filter(n => !localIds.has(n.id))];
 }
@@ -137,6 +148,20 @@ export async function deleteItem(id) {
       fail(e);
     }
   });
+}
+
+// Item que outra pessoa compartilhou comigo: deixo de ver (não apaga para os outros)
+export async function leaveItem(id) {
+  const it = itemById(id);
+  if (!it) return;
+  S.items = S.items.filter(x => x.id !== id);
+  render();
+  try {
+    await api('POST', `/api/items/${encodeURIComponent(id)}/leave`);
+    toast(`Você saiu de “${it.title}”`);
+  } catch (e) {
+    fail(e);
+  }
 }
 
 export async function clearDone(ids) {

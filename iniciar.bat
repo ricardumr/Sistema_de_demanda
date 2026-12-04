@@ -10,5 +10,14 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-node --disable-warning=ExperimentalWarning server.js --abrir
+if not exist node_modules\@libsql\client (
+  echo Primeira vez: instalando o que o sistema precisa...
+  call npm install --omit=dev
+  if errorlevel 1 (
+    echo Nao foi possivel instalar. Verifique a internet e rode este arquivo de novo.
+    pause
+    exit /b 1
+  )
+)
+node server.js --abrir
 pause

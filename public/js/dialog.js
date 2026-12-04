@@ -1,13 +1,14 @@
 // Diálogo de criar/editar demanda ou reunião, pergunta "só esta / todas" e conta do usuário.
-import { S, itemById, userById, isMeeting, conflictsFor } from './state.js';
+import { S, itemById, userById, isMeeting, conflictsFor, isFriend, quickPeople, sharedLabel } from './state.js';
 import { $, $$, esc, toast, todayS, fmtDate, fmtShort, fmtTime, relTime, uid, download, norm, STATUS_LABEL, PRIO_LABEL, WD_LETTER } from './util.js';
 import { addDays, diffDays, weekday, describeRule, toICS, toMin, fromMin } from './recur.js';
 import { parseQuick } from './parse.js';
 import { api } from './api.js';
 import {
-  createItem, patchItem, deleteItem, detachOccurrence, cancelOccurrence, doneToast, refresh,
+  createItem, patchItem, deleteItem, leaveItem, detachOccurrence, cancelOccurrence, doneToast,
 } from './actions.js';
 import { render, avatarHTML } from './views.js';
+import { openFriends } from './friends.js';
 
 const dlg = $('#editDlg');
 const form = $('#editForm');
@@ -90,6 +91,7 @@ const parseTags = s => [...new Set(s.split(/[,\s]+/).map(t => t.trim().replace(/
 function read() {
   const start = $('#eStart').value || null;
   return {
+    ...(ed.owner ? { members: [...ed.members].sort((a, b) => a - b) } : {}),
     kind: ed.kind,
     title: $('#eTitle').value.trim(),
     date: $('#eDate').value || null,
@@ -125,11 +127,30 @@ function setPrio(p) {
   $$('#ePrio button').forEach(b => { const on = b.dataset.p === p; b.classList.toggle('sel', on); b.setAttribute('aria-checked', on); });
 }
 
+const personChip = (u, on, attr) =>
+  `<button type="button" class="person${on ? ' on' : ''}" ${attr}="${u.id}" aria-pressed="${on}">${avatarHTML(u.id)}<span>${esc(u.id === S.me.id ? `${u.name.split(/\s+/)[0]} (eu)` : u.name)}</span></button>`;
+
+// Responsáveis: só quem vê o item (quem criou + com quem está compartilhado)
 function renderPeople() {
-  $('#ePeople').innerHTML = S.users.map(u => {
-    const on = ed.people.has(u.id);
-    return `<button type="button" class="person${on ? ' on' : ''}" data-uid="${u.id}" aria-pressed="${on}">${avatarHTML(u.id)}<span>${esc(u.id === S.me.id ? `${u.name.split(/\s+/)[0]} (eu)` : u.name)}</span></button>`;
-  }).join('');
+  const list = S.users.filter(u => ed.members.has(u.id));
+  $('#ePeople').innerHTML = list.map(u => personChip(u, ed.people.has(u.id), 'data-uid')).join('');
+}
+
+// Compartilhar com: quem criou escolhe entre os amigos; quem recebeu só vê com quem está
+function renderShare() {
+  const hint = $('#eShareHint');
+  if (!ed.owner) {
+    const it = itemById(ed.id);
+    $('#eShare').innerHTML = '';
+    hint.textContent = `${it ? sharedLabel(it) : ''}. Só quem criou muda com quem está compartilhada.`;
+    return;
+  }
+  // Amigos, mais quem já está no item e deixou de ser amigo (para poder tirar)
+  const list = S.users.filter(u => u.id !== S.me.id && (isFriend(u.id) || ed.members.has(u.id)));
+  $('#eShare').innerHTML = list.map(u => personChip(u, ed.members.has(u.id), 'data-share')).join('');
+  hint.innerHTML = !list.length
+    ? 'Para compartilhar, adicione amigos no menu (sua bolinha, no canto de cima) › <button type="button" class="btn-link sm" data-open-friends>Amigos</button>.'
+    : ed.members.size > 1 ? 'Aparece para você e para quem estiver marcado. Todos podem editar e comentar.' : 'Só você vê. Marque um amigo para aparecer para ele também.';
 }
 
 function renderChecklist() {
@@ -165,9 +186,12 @@ function updateConflict() {
 }
 
 function fill(v, meta) {
+  const owner = !meta.id || !v.createdBy || v.createdBy === S.me.id;
+  const members = new Set([S.me.id, ...(v.members || [])]);
+  if (!meta.id) for (const id of [...members]) if (id !== S.me.id && !isFriend(id)) members.delete(id);
   ed = {
-    id: meta.id, occ: meta.occ, onCreated: meta.onCreated,
-    kind: v.kind, prio: v.prio, people: new Set(v.assignees), checklist: structuredClone(v.checklist || []),
+    id: meta.id, occ: meta.occ, onCreated: meta.onCreated, owner, members,
+    kind: v.kind, prio: v.prio, people: new Set(v.assignees.filter(id => members.has(id))), checklist: structuredClone(v.checklist || []),
   };
   $('#eHeading').textContent = meta.id ? 'Editar' : 'Novo item';
   $('#eTitle').value = v.title || '';
@@ -187,6 +211,7 @@ function fill(v, meta) {
   fillCustom(v.recur, v.date);
   setKind(v.kind);
   setPrio(v.prio || 'media');
+  renderShare();
   renderPeople();
   renderChecklist();
 
@@ -202,6 +227,8 @@ function fill(v, meta) {
     occEl.textContent = 'Esta reunião foi separada de uma série que se repete; mudanças aqui não afetam as outras datas.';
   }
   $('#eDelete').hidden = !meta.id;
+  $('#eDelete').textContent = owner ? 'Excluir' : 'Sair';
+  $('#eDelete').title = owner ? '' : 'Deixa de aparecer para você; continua para quem compartilhou';
   $('#eIcs').hidden = !meta.id;
   $('#eActivityWrap').hidden = !meta.id;
   $('#eActivity').innerHTML = '';
@@ -256,7 +283,7 @@ function askScope(title, text) {
 function diffFields(it, f, occ) {
   const out = {};
   for (const k of Object.keys(f)) {
-    const cur = k === 'date' && occ ? occ : it[k];
+    const cur = k === 'date' && occ ? occ : k === 'members' ? [...it.members].sort((a, b) => a - b) : it[k];
     if (JSON.stringify(cur ?? null) !== JSON.stringify(f[k] ?? null)) out[k] = f[k];
   }
   return out;
@@ -303,6 +330,12 @@ async function save() {
 async function remove() {
   const it = itemById(ed.id);
   if (!it) { close(); return; }
+  if (!ed.owner) {
+    if (!confirm(`Sair de “${it.title}”? Ela deixa de aparecer para você, mas continua para quem compartilhou.`)) return;
+    close();
+    await leaveItem(it.id);
+    return;
+  }
   if (ed.occ && it.recur && isMeeting(it)) {
     const scope = await askScope('Excluir reunião que se repete', 'Cancelar só esta data ou excluir a série inteira?');
     if (scope === 'cancel') return;
@@ -335,9 +368,11 @@ async function createFromMinutes() {
     if (!m) break;                                   // chegou em outro título
     const text = m[1].trim();
     if (!text || text.startsWith('✔')) continue;     // vazio ou já criado
-    const p = parseQuick(text, { users: S.users });
+    const p = parseQuick(text, { users: quickPeople() });
+    // Compartilha com os amigos que estão na reunião e com quem foi citado com @
+    const members = [...new Set([...ed.members, ...p.people])].filter(isFriend);
     const it = await createItem({
-      id: uid(), kind: 'demanda', title: p.title, date: p.date, start: p.start, end: p.end,
+      id: uid(), kind: 'demanda', title: p.title, date: p.date, start: p.start, end: p.end, members,
       prio: p.prio || 'media', tags: [...new Set([...p.tags, ...f.tags])], assignees: p.people,
       requester: `Reunião “${f.title}”${occ ? ` de ${fmtShort(occ)}` : ''}`,
     });
@@ -391,6 +426,13 @@ function describeHistory(h, it) {
     case 'notes': return 'editou as anotações';
     case 'checklist': return 'atualizou o checklist';
     case 'skip': return `cancelou a ocorrência de ${fmtShort(h.detail.date)}`;
+    case 'leave': return 'saiu (não vê mais)';
+    case 'share': {
+      const parts = [];
+      if (h.detail?.added?.length) parts.push(`compartilhou com ${names(h.detail.added) || 'mais alguém'}`);
+      if (h.detail?.removed?.length) parts.push(`deixou de compartilhar com ${names(h.detail.removed) || 'alguém'}`);
+      return parts.join('; ') || 'mudou o compartilhamento';
+    }
     case 'update': return Object.entries(h.detail || {}).map(([k, [a, b]]) => describeChange(k, a, b, it)).join('; ');
     default: return h.action;
   }
@@ -462,6 +504,19 @@ export function initDialog() {
     updateConflict();
   });
   $('#ePrio').addEventListener('click', e => { const b = e.target.closest('button[data-p]'); if (b) setPrio(b.dataset.p); });
+  $('#eShare').addEventListener('click', e => {
+    const b = e.target.closest('[data-share]');
+    if (!b || !ed?.owner) return;
+    const id = Number(b.dataset.share);
+    if (ed.members.has(id)) { ed.members.delete(id); ed.people.delete(id); } else ed.members.add(id);
+    renderShare();
+    renderPeople();
+  });
+  $('#eShareHint').addEventListener('click', e => {
+    if (e.target.closest('[data-open-friends]')) openFriends();
+  });
+  // Voltando da janela de amigos: um amigo novo já aparece para compartilhar
+  $('#friendsDlg').addEventListener('close', () => { if (ed && dlg.open) { renderShare(); renderPeople(); } });
   $('#ePeople').addEventListener('click', e => {
     const b = e.target.closest('[data-uid]');
     if (!b) return;
@@ -584,33 +639,22 @@ export function initDialog() {
   initAccount();
 }
 
-/* ---------------- conta: dados, senha, novo usuário ---------------- */
+/* ---------------- conta: nome e senha ---------------- */
 const acc = $('#accountDlg');
 
-export function openAccount(mode) {
+export function openAccount() {
   $('#accError').textContent = '';
-  acc.dataset.mode = mode;
-  if (mode === 'account') {
-    $('#accTitle').textContent = 'Minha conta';
-    $('#accSubmit').textContent = 'Salvar';
-    $('#accBody').innerHTML = `
-      <label class="field"><span>Nome</span><input id="aName" value="${esc(S.me.name)}" maxlength="80" autocomplete="name"></label>
-      <p class="muted small">Usuário: <b>${esc(S.me.username)}</b></p>
-      <fieldset class="acc-pw">
-        <legend>Trocar senha (opcional)</legend>
-        <label class="field"><span>Senha atual</span><input id="aCur" type="password" autocomplete="current-password"></label>
-        <label class="field"><span>Nova senha</span><input id="aNew" type="password" autocomplete="new-password"></label>
-        <label class="field"><span>Repita a nova senha</span><input id="aNew2" type="password" autocomplete="new-password"></label>
-      </fieldset>`;
-  } else {
-    $('#accTitle').textContent = 'Adicionar usuário';
-    $('#accSubmit').textContent = 'Criar usuário';
-    $('#accBody').innerHTML = `
-      <p class="muted small">A pessoa entra com este usuário e senha. Depois ela pode trocar a senha em “Minha conta”.</p>
-      <label class="field"><span>Nome</span><input id="aName" maxlength="80" autocomplete="off"></label>
-      <label class="field"><span>Usuário</span><input id="aUser" autocapitalize="none" spellcheck="false" maxlength="32" placeholder="ex: ana" autocomplete="off"></label>
-      <label class="field"><span>Senha inicial (mínimo 6 caracteres)</span><input id="aPass" type="password" autocomplete="new-password"></label>`;
-  }
+  $('#accTitle').textContent = 'Minha conta';
+  $('#accSubmit').textContent = 'Salvar';
+  $('#accBody').innerHTML = `
+    <label class="field"><span>Nome</span><input id="aName" value="${esc(S.me.name)}" maxlength="80" autocomplete="name"></label>
+    <p class="muted small">Usuário: <b>${esc(S.me.username)}</b> · é por ele que seus amigos te adicionam.</p>
+    <fieldset class="acc-pw">
+      <legend>Trocar senha (opcional)</legend>
+      <label class="field"><span>Senha atual</span><input id="aCur" type="password" autocomplete="current-password"></label>
+      <label class="field"><span>Nova senha</span><input id="aNew" type="password" autocomplete="new-password"></label>
+      <label class="field"><span>Repita a nova senha</span><input id="aNew2" type="password" autocomplete="new-password"></label>
+    </fieldset>`;
   acc.showModal();
   $('#aName').focus();
 }
@@ -624,26 +668,19 @@ function initAccount() {
     const btn = $('#accSubmit');
     btn.disabled = true;
     try {
-      if (acc.dataset.mode === 'account') {
-        const body = { name: $('#aName').value };
-        if ($('#aNew').value || $('#aCur').value) {
-          if ($('#aNew').value !== $('#aNew2').value) throw new Error('As duas novas senhas não são iguais.');
-          body.currentPassword = $('#aCur').value;
-          body.newPassword = $('#aNew').value;
-        }
-        const r = await api('PATCH', '/api/me', body);
-        S.me = r.user;
-        const u = S.users.find(x => x.id === r.user.id);
-        if (u) u.name = r.user.name;
-        acc.close();
-        render();
-        toast(body.newPassword ? 'Senha trocada. Outros aparelhos vão pedir login de novo.' : 'Conta atualizada');
-      } else {
-        const r = await api('POST', '/api/users', { name: $('#aName').value, username: $('#aUser').value, password: $('#aPass').value });
-        acc.close();
-        await refresh();
-        toast(`${r.user.name} já pode entrar com o usuário “${r.user.username}”`);
+      const body = { name: $('#aName').value };
+      if ($('#aNew').value || $('#aCur').value) {
+        if ($('#aNew').value !== $('#aNew2').value) throw new Error('As duas novas senhas não são iguais.');
+        body.currentPassword = $('#aCur').value;
+        body.newPassword = $('#aNew').value;
       }
+      const r = await api('PATCH', '/api/me', body);
+      S.me = r.user;
+      const u = S.users.find(x => x.id === r.user.id);
+      if (u) u.name = r.user.name;
+      acc.close();
+      render();
+      toast(body.newPassword ? 'Senha trocada. Outros aparelhos vão pedir login de novo.' : 'Conta atualizada');
     } catch (ex) {
       err.textContent = ex.message;
     } finally {

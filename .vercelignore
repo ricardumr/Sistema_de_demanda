@@ -1,0 +1,4 @@
+# Não sobe para a Vercel: banco local, backups e testes
+data/
+test/
+iniciar.bat

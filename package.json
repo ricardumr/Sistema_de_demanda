@@ -2,13 +2,16 @@
   "name": "sistema-de-demandas",
   "version": "2.0.0",
   "private": true,
-  "description": "Agenda de demandas e reuniões para uso em equipe pequena, com servidor local e SQLite.",
+  "description": "Agenda de demandas e reuniões com amigos e compartilhamento. Roda num computador (SQLite) ou na Vercel (Turso).",
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=20.11"
   },
   "scripts": {
     "start": "node server.js",
     "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0"
   }
 }

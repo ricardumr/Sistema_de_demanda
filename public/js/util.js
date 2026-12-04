@@ -72,9 +72,9 @@ export function tagHue(tag) {
 
 /* ---------- Toast com "Desfazer" ---------- */
 let toastTimer;
-export function toast(msg, undo) {
+export function toast(msg, undo, actionLabel = 'Desfazer') {
   const el = document.getElementById('toast');
-  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Desfazer</button>' : ''}`;
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? `<button type="button">${esc(actionLabel)}</button>` : ''}`;
   if (undo) el.querySelector('button').onclick = () => { el.classList.remove('show'); undo(); };
   el.classList.add('show');
   clearTimeout(toastTimer);

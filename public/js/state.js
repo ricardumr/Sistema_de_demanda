@@ -9,6 +9,8 @@ const t0 = todayS();
 export const S = {
   me: null,
   users: [],
+  friends: [],
+  requests: { incoming: [], outgoing: [] },
   items: [],
   notes: [],
   completions: [],
@@ -34,6 +36,27 @@ export const userById = id => S.users.find(u => u.id === id);
 export const isDone = it => it.status === 'concluida';
 export const isMeeting = it => it.kind === 'reuniao';
 
+/* ---------------- amigos e compartilhamento ---------------- */
+export const isFriend = id => S.friends.some(f => f.id === id);
+export const isOwner = it => !it.createdBy || it.createdBy === S.me?.id;
+export const isShared = it => (it.members?.length || 0) > 1;
+// Quem dá para citar com @ na entrada rápida: eu e meus amigos
+export const quickPeople = () => S.users.filter(u => u.id === S.me?.id || isFriend(u.id));
+const firstName = id => userById(id)?.name.split(/\s+/)[0] || 'alguém';
+const joinNames = ids => {
+  const n = ids.map(firstName);
+  return n.length > 1 ? `${n.slice(0, -1).join(', ')} e ${n[n.length - 1]}` : n[0] || '';
+};
+// "Compartilhada com Bruno" (sou o dono) ou "Compartilhada por Ana" (recebi)
+export function sharedLabel(it) {
+  if (!isShared(it)) return '';
+  if (!isOwner(it)) {
+    const others = it.members.filter(id => id !== S.me?.id && id !== it.createdBy);
+    return `Compartilhada por ${firstName(it.createdBy)}${others.length ? `, com você e ${joinNames(others)}` : ''}`;
+  }
+  return `Compartilhada com ${joinNames(it.members.filter(id => id !== S.me?.id))}`;
+}
+
 export function userColor(id) {
   const i = S.users.findIndex(u => u.id === id);
   return i < 0 ? 0 : i % 6;
@@ -55,6 +78,8 @@ export function passesFilter(it) {
   if (f.kind && it.kind !== f.kind) return false;
   if (f.prio !== 'todas' && (isMeeting(it) || it.prio !== f.prio)) return false;
   if (f.people === 'none') { if (it.assignees.length) return false; }
+  else if (f.people === 'shared') { if (!isShared(it)) return false; }
+  else if (f.people === 'private') { if (isShared(it)) return false; }
   else if (f.people && !it.assignees.includes(Number(f.people))) return false;
   if (f.tag && !it.tags.includes(f.tag)) return false;
   return matchesSearch(it, norm(f.q.trim()));

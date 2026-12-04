@@ -139,7 +139,7 @@ export function renderDashboard() {
   const filter = `<div class="dash-filter" role="radiogroup" aria-label="Pessoa">
     <span class="muted small">Mostrar:</span>
     <div class="chips">
-      <button type="button" data-dash-person="" class="${person == null ? 'sel' : ''}" role="radio" aria-checked="${person == null}">Equipe toda</button>
+      <button type="button" data-dash-person="" class="${person == null ? 'sel' : ''}" role="radio" aria-checked="${person == null}">Todos</button>
       ${S.users.map(u => `<button type="button" data-dash-person="${u.id}" class="${person === u.id ? 'sel' : ''}" role="radio" aria-checked="${person === u.id}">${esc(u.name.split(/\s+/)[0])}</button>`).join('')}
     </div>
   </div>`;

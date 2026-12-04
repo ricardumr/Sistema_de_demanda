@@ -551,6 +551,47 @@ dialog.dlg-small { width: min(440px, calc(100vw - 24px)); }
 .acc-pw { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px 12px; display: grid; gap: 10px; margin: 0; }
 .acc-pw legend { font-size: 13px; font-weight: 600; color: var(--muted); padding: 0 4px; }
 
+/* ---------- Amigos e compartilhamento ---------- */
+.auth-switch { font-size: 14px; color: var(--muted); }
+.avatar-btn { position: relative; }
+.req-dot {
+  position: absolute; top: 1px; right: 1px; width: 11px; height: 11px; border-radius: 50%;
+  background: var(--alta); box-shadow: 0 0 0 2px var(--bg);
+}
+.menu-badge {
+  display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 6px;
+  border-radius: 999px; background: var(--alta); color: #fff; font-size: 12px; font-weight: 700;
+}
+.menu-badge[hidden], .req-dot[hidden] { display: none; }
+.shared { display: inline-flex; align-items: center; color: var(--accent); }
+.share-hint { margin: 0; }
+.share-hint:empty { display: none; }
+.share-field .people-pick:empty { display: none; }
+
+.friends { padding: 20px; display: grid; gap: 14px; }
+.friends h2 { font-size: 18px; margin: 0; }
+.friend-add { display: grid; gap: 8px; }
+.friend-add p { margin: 0; }
+.friend-add-row { display: flex; gap: 8px; }
+.friend-add-row input { flex: 1; min-width: 0; }
+.friends-body { display: grid; gap: 14px; max-height: min(55vh, 460px); overflow-y: auto; }
+.friends-sec h3 {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 6px;
+  font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+}
+.friends-sec .count { font-size: 12px; background: var(--alta); color: #fff; border-radius: 999px; padding: 0 7px; letter-spacing: 0; }
+.friend-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.friend { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--border); }
+.friend:last-child { border-bottom: 0; }
+.friend-name { flex: 1; min-width: 0; display: grid; }
+.friend-name b, .friend-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.friend-actions { display: flex; gap: 6px; flex: none; }
+.friends-empty { padding: 20px 8px; }
+@media (max-width: 480px) {
+  .friend { flex-wrap: wrap; }
+  .friend-actions { width: 100%; justify-content: flex-end; }
+}
+
 /* ---------- Lembretes ---------- */
 .reminders { position: fixed; right: 16px; top: 70px; z-index: 60; display: grid; gap: 8px; width: min(360px, calc(100vw - 32px)); }
 .rem { display: flex; align-items: center; gap: 10px; padding: 12px; border-left: 4px solid var(--accent); animation: pop .25s ease-out; }
