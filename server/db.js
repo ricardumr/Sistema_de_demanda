@@ -130,6 +130,24 @@ export const MIGRATIONS = [
   ALTER TABLE items ADD COLUMN start_date TEXT;     -- AAAA-MM-DD: quando a demanda começa
   ALTER TABLE items ADD COLUMN remind_at  TEXT;     -- HH:MM: lembrete todo dia nesse horário
   `,
+
+  // v5: email da conta (confirmado por código) e códigos enviados por email
+  `
+  ALTER TABLE users ADD COLUMN email TEXT;                  -- sempre em minúsculas
+  ALTER TABLE users ADD COLUMN email_verified_at INTEGER;   -- quando foi confirmado (NULL: ainda não)
+  CREATE UNIQUE INDEX users_email_verified ON users(email) WHERE email_verified_at IS NOT NULL;
+
+  CREATE TABLE email_codes (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose    TEXT NOT NULL,                               -- verify | reset
+    email      TEXT NOT NULL,                               -- para onde foi enviado
+    code_hash  TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    tries      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, purpose)
+  );
+  `,
 ];
 
 // Separa um script SQL em comandos (os scripts acima não têm ";" dentro de textos)

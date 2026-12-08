@@ -132,6 +132,28 @@ export class Store {
   userByUsername(username) { return this.db.get('SELECT * FROM users WHERE username = ?', [String(username)]); }
   userById(id) { return this.db.get('SELECT * FROM users WHERE id = ?', [id]); }
   publicUser(u) { return u ? { id: u.id, username: u.username, name: u.name } : null; }
+  // A própria pessoa vê também o email (os outros nunca recebem o email de ninguém)
+  selfUser(u) { return u ? { ...this.publicUser(u), email: u.email ?? null, emailVerified: u.email_verified_at != null } : null; }
+
+  // Entrar com o usuário ou com o email (só email já confirmado)
+  userByLogin(login) {
+    const s = String(login ?? '').trim();
+    if (s.includes('@')) return this.db.get('SELECT * FROM users WHERE email = ? AND email_verified_at IS NOT NULL', [s.toLowerCase()]);
+    return this.userByUsername(s);
+  }
+  async emailInUse(email, exceptId = 0) {
+    return !!(await this.db.get('SELECT 1 AS x FROM users WHERE email = ? AND email_verified_at IS NOT NULL AND id <> ?', [email, exceptId]));
+  }
+  setEmail(id, email) { return this.db.run('UPDATE users SET email = ?, email_verified_at = NULL WHERE id = ?', [email, id]); }
+  async confirmEmail(id, email) {
+    if (await this.emailInUse(email, id)) throw new HttpError(409, 'Esse email já está confirmado em outra conta.');
+    try {
+      await this.db.run('UPDATE users SET email = ?, email_verified_at = ? WHERE id = ?', [email, Date.now(), id]);
+    } catch (e) {
+      if (/UNIQUE/i.test(e.message)) throw new HttpError(409, 'Esse email já está confirmado em outra conta.');
+      throw e;
+    }
+  }
 
   // Quem aparece para esta pessoa: ela, os amigos e quem divide algum item com ela
   visibleUsers(userId) {
@@ -144,11 +166,12 @@ export class Store {
       ORDER BY id`, { me: userId });
   }
 
-  async createUser({ username, name, passHash }) {
+  async createUser({ username, name, passHash, email = null }) {
     if (await this.userByUsername(username)) throw new HttpError(409, 'Esse usuário já está em uso. Escolha outro.');
-    const r = await this.db.run('INSERT INTO users (username, name, pass_hash, created_at) VALUES (?, ?, ?, ?)',
-      [username, name, passHash, Date.now()]);
-    return this.publicUser(await this.userById(r.lastId));
+    if (email && await this.emailInUse(email)) throw new HttpError(409, 'Esse email já tem uma conta. Se for seu, use “Esqueci minha senha”.');
+    const r = await this.db.run('INSERT INTO users (username, name, pass_hash, email, created_at) VALUES (?, ?, ?, ?, ?)',
+      [username, name, passHash, email, Date.now()]);
+    return this.selfUser(await this.userById(r.lastId));
   }
   setPassword(id, passHash) { return this.db.run('UPDATE users SET pass_hash = ? WHERE id = ?', [passHash, id]); }
   setName(id, name) { return this.db.run('UPDATE users SET name = ? WHERE id = ?', [name, id]); }
@@ -159,7 +182,7 @@ export class Store {
       [tokenHash, userId, Date.now(), expiresAt]);
   }
   sessionByHash(tokenHash) {
-    return this.db.get(`SELECT s.expires_at, u.id, u.username, u.name FROM sessions s
+    return this.db.get(`SELECT s.expires_at, u.id, u.username, u.name, u.email, u.email_verified_at FROM sessions s
                         JOIN users u ON u.id = s.user_id
                         WHERE s.token_hash = ? AND s.expires_at > ?`, [tokenHash, Date.now()]);
   }
@@ -178,7 +201,20 @@ export class Store {
   addAttempt(kind, key) { return this.db.run('INSERT INTO attempts (kind, key, at) VALUES (?, ?, ?)', [kind, key, Date.now()]); }
   clearAttempts(kind, key) { return this.db.run('DELETE FROM attempts WHERE kind = ? AND key = ?', [kind, key]); }
 
-  // Limpeza: sessões vencidas, tentativas antigas e itens na lixeira há mais de 30 dias.
+  /* ---------------- códigos enviados por email (um ativo por conta e propósito) ---------------- */
+  saveCode(userId, purpose, email, codeHash, ttlMs) {
+    const now = Date.now();
+    return this.db.run(`INSERT INTO email_codes (user_id, purpose, email, code_hash, created_at, expires_at, tries)
+              VALUES (?, ?, ?, ?, ?, ?, 0)
+              ON CONFLICT(user_id, purpose) DO UPDATE SET email = excluded.email, code_hash = excluded.code_hash,
+                created_at = excluded.created_at, expires_at = excluded.expires_at, tries = 0`,
+    [userId, purpose, email, codeHash, now, now + ttlMs]);
+  }
+  getCode(userId, purpose) { return this.db.get('SELECT * FROM email_codes WHERE user_id = ? AND purpose = ?', [userId, purpose]); }
+  bumpCodeTries(userId, purpose) { return this.db.run('UPDATE email_codes SET tries = tries + 1 WHERE user_id = ? AND purpose = ?', [userId, purpose]); }
+  deleteCode(userId, purpose) { return this.db.run('DELETE FROM email_codes WHERE user_id = ? AND purpose = ?', [userId, purpose]); }
+
+  // Limpeza: sessões vencidas, tentativas antigas, códigos vencidos e itens na lixeira há mais de 30 dias.
   // Apaga também o que depende do item (não conta com ON DELETE CASCADE, que no Turso pode estar desligado).
   async purge() {
     const now = Date.now();
@@ -186,6 +222,7 @@ export class Store {
     const gone = 'SELECT id FROM items WHERE deleted_at IS NOT NULL AND deleted_at < ?';
     await this.db.run('DELETE FROM sessions WHERE expires_at <= ?', [now]);
     await this.db.run('DELETE FROM attempts WHERE at < ?', [now - 864e5]);
+    await this.db.run('DELETE FROM email_codes WHERE expires_at < ?', [now]);
     for (const t of ['history', 'comments', 'item_members']) {
       await this.db.run(`DELETE FROM ${t} WHERE item_id IN (${gone})`, [old]);
     }

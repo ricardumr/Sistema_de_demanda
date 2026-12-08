@@ -9,6 +9,7 @@ const t0 = todayS();
 
 export const S = {
   me: null,
+  mail: false,          // o servidor envia emails (então a troca de email passa por código)
   users: [],
   friends: [],
   requests: { incoming: [], outgoing: [] },

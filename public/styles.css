@@ -106,6 +106,13 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--border); borde
 .auth-card .btn-primary { min-height: 44px; }
 .form-error { color: var(--danger); font-size: 14px; margin: 0; min-height: 0; }
 .form-error:empty { display: none; }
+.form-info { color: var(--baixa); font-size: 14px; margin: 0; }
+.form-info:empty { display: none; }
+.auth-title { margin: 0; font-size: 17px; text-align: center; }
+.auth-step { display: grid; gap: 14px; }
+.auth-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 10px; }
+.code-input { font-size: 22px; letter-spacing: 8px; text-align: center; font-variant-numeric: tabular-nums; }
+.code-input::placeholder { letter-spacing: 8px; color: var(--border); }
 
 /* ---------- Topo ---------- */
 .topbar {
@@ -558,6 +565,12 @@ dialog.dlg-small { width: min(440px, calc(100vw - 24px)); }
 .acc-body { display: grid; gap: 12px; }
 .acc-body p { margin: 0; }
 .acc-pw { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px 12px; display: grid; gap: 10px; margin: 0; }
+.acc-email-cur { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.acc-email-cur b { overflow-wrap: anywhere; }
+.acc-ok { font-size: 12px; font-weight: 700; color: var(--baixa); background: var(--baixa-bg); border-radius: 6px; padding: 1px 7px; }
+.acc-email-step { display: flex; gap: 8px; align-items: center; }
+.acc-email-step input { flex: 1; min-width: 0; }
+.acc-email-step .code-input { font-size: 18px; letter-spacing: 6px; }
 .acc-pw legend { font-size: 13px; font-weight: 600; color: var(--muted); padding: 0 4px; }
 
 /* ---------- Amigos e compartilhamento ---------- */

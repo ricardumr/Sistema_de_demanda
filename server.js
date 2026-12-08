@@ -4,6 +4,7 @@
 //   node server.js --abrir         inicia e abre o navegador
 //   node server.js usuarios        lista os usuários
 //   node server.js senha <usuario> gera uma senha temporária para quem esqueceu
+//   node server.js email <usuario> <email>   define e confirma o email (se o código não chegar)
 // Com TURSO_DATABASE_URL definido, usa o banco Turso (o mesmo da Vercel) em vez do arquivo local.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -12,6 +13,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { handleApi, getStore, DATA_DIR, SECURITY_HEADERS } from './server/app.js';
 import * as auth from './server/auth.js';
+import { mailMode } from './server/mail.js';
 import { localToday } from './public/js/recur.js';
 
 const ROOT = import.meta.dirname;
@@ -34,12 +36,33 @@ try {
  *  Comandos de terminal
  * ======================================================= */
 const args = process.argv.slice(2);
-const [cmd, arg] = args.filter(a => !a.startsWith('--'));
+const [cmd, arg, arg2] = args.filter(a => !a.startsWith('--'));
 
 if (cmd === 'usuarios') {
   const list = await store.users();
   if (!list.length) console.log('Nenhum usuário ainda. Abra o sistema no navegador para criar o primeiro.');
-  for (const u of list) console.log(`  ${u.username.padEnd(20)} ${u.name}`);
+  for (const u of list) {
+    const row = await store.userById(u.id);
+    const email = row.email ? `${row.email}${row.email_verified_at ? '' : ' (não confirmado)'}` : '(sem email)';
+    console.log(`  ${u.username.padEnd(20)} ${u.name.padEnd(24)} ${email}`);
+  }
+  process.exit(0);
+}
+if (cmd === 'email') {
+  const u = arg && await store.userByUsername(arg);
+  const email = auth.normEmail(arg2);
+  if (!u || !auth.validEmail(email)) {
+    console.error(u ? `Email inválido: "${arg2 || ''}"` : `Usuário "${arg || ''}" não encontrado. Veja a lista com: node server.js usuarios`);
+    console.error('Uso: node server.js email <usuario> <email>');
+    process.exit(1);
+  }
+  try {
+    await store.confirmEmail(u.id, email);
+  } catch (e) {
+    console.error(e.message);
+    process.exit(1);
+  }
+  console.log(`Email de ${u.name} (${u.username}) definido e confirmado: ${email}`);
   process.exit(0);
 }
 if (cmd === 'senha') {
@@ -56,7 +79,7 @@ if (cmd === 'senha') {
   process.exit(0);
 }
 if (cmd) {
-  console.error(`Comando desconhecido: ${cmd}. Use "usuarios" ou "senha <usuario>".`);
+  console.error(`Comando desconhecido: ${cmd}. Use "usuarios", "senha <usuario>" ou "email <usuario> <email>".`);
   process.exit(1);
 }
 
@@ -170,6 +193,10 @@ server.listen(PORT, HOST, () => {
   } else {
     console.log('\n  Banco de dados:    Turso (TURSO_DATABASE_URL)');
   }
+  const mode = mailMode();
+  console.log(mode === 'smtp' ? `  Envio de email:    ${process.env.SMTP_HOST} (confirmação de email obrigatória)`
+    : mode === 'console' ? '  Envio de email:    só no terminal (MAIL_TRANSPORT=console)'
+      : '  Envio de email:    não configurado (sem confirmação de email; veja o README)');
   console.log('\n  Para parar, feche esta janela ou aperte Ctrl+C.\n');
   if (args.includes('--abrir')) openBrowser(local);
 });

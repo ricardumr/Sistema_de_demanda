@@ -23,8 +23,12 @@
         <input id="authName" autocomplete="name" maxlength="80">
       </label>
       <label class="field">
-        <span>Usuário</span>
-        <input id="authUser" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="32">
+        <span id="authUserLabel">Usuário</span>
+        <input id="authUser" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="254">
+      </label>
+      <label class="field" id="authEmailField" hidden>
+        <span>Email</span>
+        <input id="authEmail" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254">
       </label>
       <label class="field">
         <span>Senha</span>
@@ -32,7 +36,63 @@
       </label>
       <p id="authError" class="form-error" role="alert"></p>
       <button class="btn-primary" id="authSubmit">Entrar</button>
+      <p class="auth-switch" id="authForgotRow"><button type="button" class="btn-link" id="authForgot">Esqueci minha senha</button></p>
       <p class="auth-switch"><span id="authSwitchText"></span> <button type="button" class="btn-link" id="authSwitch"></button></p>
+    </form>
+
+    <!-- Esqueci a senha: 1) usuário ou email  2) código + senha nova -->
+    <form id="forgotForm" class="auth-card card" hidden novalidate>
+      <div class="brand"><span class="logo" aria-hidden="true">✓</span><h1>Demandas</h1></div>
+      <h2 class="auth-title">Redefinir senha</h2>
+      <p id="forgotIntro" class="muted"></p>
+      <label class="field" id="forgotLoginField">
+        <span>Usuário ou email</span>
+        <input id="forgotLogin" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254">
+      </label>
+      <div id="forgotStep2" class="auth-step" hidden>
+        <label class="field">
+          <span>Código recebido por email</span>
+          <input id="forgotCode" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
+        </label>
+        <label class="field">
+          <span>Nova senha</span>
+          <input id="forgotPass" type="password" autocomplete="new-password">
+        </label>
+        <label class="field">
+          <span>Repita a nova senha</span>
+          <input id="forgotPass2" type="password" autocomplete="new-password">
+        </label>
+      </div>
+      <p id="forgotError" class="form-error" role="alert"></p>
+      <p id="forgotInfo" class="form-info" role="status"></p>
+      <button class="btn-primary" id="forgotSubmit">Enviar código</button>
+      <p class="auth-switch">
+        <button type="button" class="btn-link" id="forgotResend" hidden>Reenviar código</button>
+        <button type="button" class="btn-link" id="forgotBack">Voltar para o login</button>
+      </p>
+    </form>
+
+    <!-- Confirmação do email (obrigatória quando o servidor envia emails) -->
+    <form id="verifyForm" class="auth-card card" hidden novalidate>
+      <div class="brand"><span class="logo" aria-hidden="true">✓</span><h1>Demandas</h1></div>
+      <h2 class="auth-title">Confirme seu email</h2>
+      <p id="verifyIntro" class="muted"></p>
+      <label class="field" id="verifyEmailField" hidden>
+        <span>Seu email</span>
+        <input id="verifyEmail" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254">
+      </label>
+      <label class="field" id="verifyCodeField">
+        <span>Código de 6 números</span>
+        <input id="verifyCode" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
+      </label>
+      <p id="verifyError" class="form-error" role="alert"></p>
+      <p id="verifyInfo" class="form-info" role="status"></p>
+      <button class="btn-primary" id="verifySubmit">Confirmar</button>
+      <p class="auth-switch auth-links">
+        <button type="button" class="btn-link" id="verifyResend">Reenviar código</button>
+        <button type="button" class="btn-link" id="verifyChange">Usar outro email</button>
+        <button type="button" class="btn-link" id="verifyLogout">Sair</button>
+      </p>
     </form>
   </section>
 

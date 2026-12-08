@@ -13,7 +13,7 @@ let proc, base, dataDir;
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'demandas-test-'));
   proc = spawn(process.execPath, ['server.js'], {
-    cwd: ROOT, env: { ...process.env, PORT: '0', HOST: '127.0.0.1', DATA_DIR: dataDir }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: ROOT, env: { ...process.env, PORT: '0', HOST: '127.0.0.1', DATA_DIR: dataDir, SMTP_HOST: '', MAIL_TRANSPORT: '' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   base = await new Promise((resolve, reject) => {
     let out = '';
@@ -60,18 +60,20 @@ test('cada pessoa cria a própria conta e depois entra com login', async () => {
   assert.equal(r.status, 401);
   assert.equal(r.data.setup, true);
 
-  r = await ana('POST', '/api/signup', { name: 'Ana Souza', username: 'Ana', password: 'segredo1' });
+  r = await ana('POST', '/api/signup', { name: 'Ana Souza', username: 'Ana', email: 'Ana@Exemplo.com', password: 'segredo1' });
   assert.equal(r.status, 200);
   assert.equal(r.data.user.username, 'ana');
+  assert.equal(r.data.user.email, 'ana@exemplo.com', 'email guardado em minúsculas');
+  assert.equal(r.data.mail, false, 'sem envio de email configurado, a confirmação fica desligada');
   anaId = r.data.user.id;
 
-  r = await bruno('POST', '/api/signup', { name: 'Outra Ana', username: 'ANA', password: 'segredo1' });
+  r = await bruno('POST', '/api/signup', { name: 'Outra Ana', username: 'ANA', email: 'outra@exemplo.com', password: 'segredo1' });
   assert.equal(r.status, 409, 'usuário repetido (sem diferença de maiúsculas)');
 
-  r = await bruno('POST', '/api/signup', { name: 'Bruno Lima', username: 'bruno', password: 'outrasenha' });
+  r = await bruno('POST', '/api/signup', { name: 'Bruno Lima', username: 'bruno', email: 'bruno@exemplo.com', password: 'outrasenha' });
   assert.equal(r.status, 200);
   brunoId = r.data.user.id;
-  r = await carla('POST', '/api/signup', { name: 'Carla Dias', username: 'carla', password: 'senha123' });
+  r = await carla('POST', '/api/signup', { name: 'Carla Dias', username: 'carla', email: 'carla@exemplo.com', password: 'senha123' });
   carlaId = r.data.user.id;
 
   r = await bruno('POST', '/api/logout', {});

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { openDb, dbConfigFromEnv } from './db.js';
 import { Store, HttpError, isId } from './store.js';
 import * as auth from './auth.js';
+import * as mail from './mail.js';
 import { localToday } from '../public/js/recur.js';
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(import.meta.dirname, '..', 'data'));
@@ -99,7 +100,7 @@ async function currentSession(store, req, res) {
     await store.renewSession(hash, Date.now() + auth.SESSION_MS);
     res.setHeader('Set-Cookie', auth.sessionCookie(token, auth.SESSION_MS, isHttps(req)));
   }
-  return { hash, user: { id: s.id, username: s.username, name: s.name } };
+  return { hash, user: store.selfUser(s) };
 }
 
 async function startSession(store, req, res, userId) {
@@ -111,11 +112,72 @@ async function startSession(store, req, res, userId) {
 function newUserFields(body) {
   const name = String(body.name || '').trim().slice(0, 80);
   const username = String(body.username || '').trim().toLowerCase();
+  const email = auth.normEmail(body.email);
   const password = body.password;
   if (!name) throw new HttpError(400, 'Informe o nome.');
   if (!auth.validUsername(username)) throw new HttpError(400, 'Usuário: de 2 a 32 letras, números, ponto, hífen ou sublinhado, sem espaços.');
+  if (!email) throw new HttpError(400, 'Informe seu email. Ele serve para confirmar a conta e recuperar a senha.');
+  if (!auth.validEmail(email)) throw new HttpError(400, 'Email inválido. Confira o endereço.');
   if (!auth.validPassword(password)) throw new HttpError(400, 'A senha precisa ter pelo menos 6 caracteres.');
-  return { name, username, passHash: auth.hashPassword(password) };
+  return { name, username, email, passHash: auth.hashPassword(password) };
+}
+
+// O que a página precisa saber sobre a conta: os dados, se há envio de email
+// (então a confirmação é obrigatória) e se já existe um código esperando para ser digitado
+async function sessionInfo(store, userId) {
+  const u = await store.userById(userId);
+  const code = await store.getCode(userId, 'verify');
+  return {
+    user: store.selfUser(u),
+    mail: mail.mailEnabled(),
+    codePending: !!code && code.expires_at > Date.now(),
+    codeEmail: code && code.expires_at > Date.now() ? code.email : null,
+  };
+}
+
+const MESSAGES = { verify: (u, email, code) => mail.verifyMessage(u, email, code), reset: (u, email, code) => mail.resetMessage(u, code) };
+
+// Gera um código novo, guarda o hash e envia por email. Respeita os limites de envio.
+async function sendCode(store, user, purpose, email) {
+  const key = `u:${user.id}`;
+  if ((await store.attempts('mail', key, auth.MAIL_WINDOW_MS)).count >= auth.MAX_MAILS) {
+    throw new HttpError(429, 'Muitos emails pedidos para esta conta. Tente de novo daqui a uma hora.');
+  }
+  const cur = await store.getCode(user.id, purpose);
+  // Para o mesmo email, espera um pouco entre um pedido e outro (trocar o email não espera)
+  if (cur && cur.email === email && Date.now() - cur.created_at < auth.RESEND_MS) {
+    const s = Math.ceil((cur.created_at + auth.RESEND_MS - Date.now()) / 1000);
+    throw new HttpError(429, `Aguarde ${s} segundos para pedir outro código.`);
+  }
+  const code = auth.newCode();
+  await store.saveCode(user.id, purpose, email, auth.codeHash(user.id, purpose, code), auth.CODE_TTL_MS);
+  await store.addAttempt('mail', key);
+  try {
+    await mail.sendMail(MESSAGES[purpose](user, email, code));
+  } catch (e) {
+    console.error(new Date().toISOString(), 'falha ao enviar email:', e?.message || e);
+    await store.deleteCode(user.id, purpose);
+    throw new HttpError(502, 'Não foi possível enviar o email agora. Confira o endereço ou tente de novo em alguns minutos.');
+  }
+}
+
+// Confere o código digitado. Cada erro conta; depois de 5, o código deixa de valer.
+async function checkCode(store, userId, purpose, code) {
+  const row = await store.getCode(userId, purpose);
+  if (!row || row.expires_at < Date.now()) throw new HttpError(400, 'O código expirou ou não foi pedido. Peça um novo.');
+  const typed = String(code ?? '').replace(/\D/g, '');
+  if (typed.length !== 6) throw new HttpError(400, 'Digite os 6 números do código.');
+  if (auth.codeHash(userId, purpose, typed) !== row.code_hash) {
+    await store.bumpCodeTries(userId, purpose);
+    const left = auth.CODE_MAX_TRIES - row.tries - 1;
+    if (left <= 0) {
+      await store.deleteCode(userId, purpose);
+      throw new HttpError(400, 'Código incorreto. Esse código não vale mais: peça um novo.');
+    }
+    throw new HttpError(400, `Código incorreto. ${left === 1 ? 'Resta 1 tentativa' : `Restam ${left} tentativas`}.`);
+  }
+  await store.deleteCode(userId, purpose);
+  return row;
 }
 
 const itemId = p => {
@@ -142,7 +204,7 @@ const route = (method, pattern, handler, opts = {}) => routes.push({
 // --- sessão ---
 route('GET', '/api/session', async ({ session, store }) => {
   if (!session) throw Object.assign(new HttpError(401, 'Faça login.'), { extra: { setup: (await store.userCount()) === 0 } });
-  return { user: session.user };
+  return sessionInfo(store, session.user.id);
 }, { public: true });
 
 // Qualquer pessoa cria a própria conta; depois adiciona amigos para compartilhar demandas
@@ -153,7 +215,7 @@ route('POST', '/api/signup', async ({ req, body, res, store }) => {
   const user = await store.createUser(newUserFields(body));
   await store.addAttempt('signup', key);
   await startSession(store, req, res, user.id);
-  return { user };
+  return sessionInfo(store, user.id);   // a página pede o código de confirmação em seguida
 }, { public: true, mutates: true });
 
 route('POST', '/api/login', async ({ req, res, body, store }) => {
@@ -163,7 +225,7 @@ route('POST', '/api/login', async ({ req, res, body, store }) => {
     const wait = Math.max(1, Math.ceil((first + auth.LOGIN_WINDOW_MS - Date.now()) / 60e3));
     throw new HttpError(429, `Muitas tentativas erradas. Tente de novo em ${wait} min.`);
   }
-  const row = await store.userByUsername(String(body.username || '').trim());
+  const row = await store.userByLogin(body.username);   // usuário ou email confirmado
   const ok = auth.verifyPassword(String(body.password || ''), row ? row.pass_hash : auth.DUMMY_HASH);
   if (!row || !ok) {
     await store.addAttempt('login', key);
@@ -171,7 +233,77 @@ route('POST', '/api/login', async ({ req, res, body, store }) => {
   }
   await store.clearAttempts('login', key);
   await startSession(store, req, res, row.id);
-  return { user: store.publicUser(row) };
+  return sessionInfo(store, row.id);
+}, { public: true });
+
+// --- email da conta e "esqueci a senha" ---
+// Envia o código de confirmação. Com `email`, troca o email a confirmar: quem ainda não tem email
+// confirmado passa a usar este na hora; quem já tem continua com o antigo até confirmar o novo.
+route('POST', '/api/email/code', async ({ body, session, store }) => {
+  if (!mail.mailEnabled()) throw new HttpError(400, 'O envio de email não está configurado neste servidor.');
+  const me = await store.userById(session.user.id);
+  const verified = me.email_verified_at != null;
+  let email = me.email;
+  if (body.email != null && body.email !== '') {
+    email = auth.normEmail(body.email);
+    if (!auth.validEmail(email)) throw new HttpError(400, 'Email inválido. Confira o endereço.');
+    if (await store.emailInUse(email, me.id)) throw new HttpError(409, 'Esse email já está confirmado em outra conta.');
+  } else if (!verified) {
+    // Sem email novo: reenvia para o que está esperando confirmação (ou o da conta)
+    const pending = await store.getCode(me.id, 'verify');
+    if (pending && pending.expires_at > Date.now()) email = pending.email;
+  }
+  if (!email) throw new HttpError(400, 'Informe seu email.');
+  if (verified && email === me.email) throw new HttpError(400, 'Esse já é o seu email confirmado.');
+  await sendCode(store, me, 'verify', email);
+  if (!verified && email !== me.email) await store.setEmail(me.id, email);
+  return sessionInfo(store, me.id);
+}, { allowUnverified: true });
+
+route('POST', '/api/email/verify', async ({ body, session, store }) => {
+  const row = await checkCode(store, session.user.id, 'verify', body.code);
+  await store.confirmEmail(session.user.id, row.email);
+  return sessionInfo(store, session.user.id);
+}, { allowUnverified: true });
+
+// Pede o código para redefinir a senha. A resposta é sempre a mesma, exista a conta ou não.
+route('POST', '/api/password/forgot', async ({ req, body, store }) => {
+  if (!mail.mailEnabled()) {
+    throw new HttpError(400, 'O envio de email não está configurado neste servidor. Peça para quem cuida do sistema gerar uma senha temporária.');
+  }
+  const login = String(body.login ?? '').trim();
+  if (!login) throw new HttpError(400, 'Informe seu usuário ou email.');
+  const key = clientIp(req);
+  if ((await store.attempts('forgot', key, auth.FORGOT_WINDOW_MS)).count >= auth.MAX_FORGOT) {
+    throw new HttpError(429, 'Muitos pedidos deste aparelho. Tente de novo mais tarde.');
+  }
+  await store.addAttempt('forgot', key);
+  const u = await store.userByLogin(login);
+  if (u && u.email && u.email_verified_at != null) {
+    try { await sendCode(store, u, 'reset', u.email); } catch (e) { if (e.status !== 429) throw e; }
+  }
+  return { ok: true };
+}, { public: true });
+
+// Código certo: troca a senha, desconecta todos os aparelhos e já entra neste
+route('POST', '/api/password/reset', async ({ req, res, body, store }) => {
+  const key = clientIp(req);
+  if ((await store.attempts('reset', key, auth.RESET_WINDOW_MS)).count >= auth.MAX_RESET_FAILS) {
+    throw new HttpError(429, 'Muitos códigos errados deste aparelho. Tente de novo em 15 minutos.');
+  }
+  if (!auth.validPassword(body.password)) throw new HttpError(400, 'A nova senha precisa ter pelo menos 6 caracteres.');
+  const u = await store.userByLogin(body.login);
+  try {
+    if (!u) throw new HttpError(400, 'O código expirou ou não foi pedido. Peça um novo.');
+    await checkCode(store, u.id, 'reset', body.code);
+  } catch (e) {
+    if (e instanceof HttpError) await store.addAttempt('reset', key);
+    throw e;
+  }
+  await store.setPassword(u.id, auth.hashPassword(body.password));
+  await store.deleteUserSessions(u.id);
+  await startSession(store, req, res, u.id);
+  return sessionInfo(store, u.id);
 }, { public: true });
 
 route('POST', '/api/logout', async ({ req, res, session, store }) => {
@@ -188,14 +320,23 @@ route('PATCH', '/api/me', async ({ body, session, store }) => {
     if (!name) throw new HttpError(400, 'Informe o nome.');
     await store.setName(me.id, name);
   }
+  // Sem envio de email o email é só guardado; com envio, a troca passa pelo código (/api/email/code)
+  if (typeof body.email === 'string' && !mail.mailEnabled()) {
+    const email = auth.normEmail(body.email);
+    if (email !== (me.email ?? '')) {
+      if (!auth.validEmail(email)) throw new HttpError(400, 'Email inválido. Confira o endereço.');
+      if (await store.emailInUse(email, me.id)) throw new HttpError(409, 'Esse email já está confirmado em outra conta.');
+      await store.setEmail(me.id, email);
+    }
+  }
   if (body.newPassword) {
     if (!auth.verifyPassword(String(body.currentPassword || ''), me.pass_hash)) throw new HttpError(400, 'A senha atual está errada.');
     if (!auth.validPassword(body.newPassword)) throw new HttpError(400, 'A nova senha precisa ter pelo menos 6 caracteres.');
     await store.setPassword(me.id, auth.hashPassword(body.newPassword));
     await store.deleteUserSessions(me.id, session.hash);   // desconecta os outros aparelhos
   }
-  return { user: store.publicUser(await store.userById(me.id)) };
-}, { mutates: true });
+  return { user: store.selfUser(await store.userById(me.id)) };
+}, { mutates: true, allowUnverified: true });
 
 // --- dados (só o que esta pessoa pode ver) ---
 route('GET', '/api/data', async ({ session, store }) => {
@@ -277,6 +418,10 @@ async function route_(req, res, url) {
   const store = await getStore();
   const session = await currentSession(store, req, res);
   if (!r.public && !session) throw new HttpError(401, 'Sua sessão terminou. Entre de novo.');
+  // Com envio de email configurado, só usa o sistema quem confirmou o email
+  if (!r.public && !r.allowUnverified && !session.user.emailVerified && mail.mailEnabled()) {
+    throw Object.assign(new HttpError(403, 'Confirme seu email para continuar.'), { extra: { verify: true } });
+  }
   const body = req.method === 'GET' ? {} : await readJson(req, r.limit || 2e6);
   const ctx = { req, res, url, params, body, session, store };
 

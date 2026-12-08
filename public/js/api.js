@@ -7,8 +7,11 @@ export class ApiError extends Error {
 
 let onUnauthorized = () => {};
 export const setUnauthorizedHandler = fn => { onUnauthorized = fn; };
+// 403 com { verify: true }: a conta precisa confirmar o email antes de usar o sistema
+let onVerifyNeeded = () => {};
+export const setVerifyHandler = fn => { onVerifyNeeded = fn; };
 
-const NO_REDIRECT = ['/api/session', '/api/login', '/api/signup'];
+const NO_REDIRECT = ['/api/session', '/api/login', '/api/signup', '/api/password/forgot', '/api/password/reset'];
 
 // Versão dos dados que esta aba já tem. Sobe quando ela mesma muda algo (o servidor manda X-Version).
 let knownVersion = 0;
@@ -31,6 +34,7 @@ export async function api(method, path, body, { keepalive = false } = {}) {
   if (text) { try { data = JSON.parse(text); } catch { data = null; } }
   if (!res.ok) {
     if (res.status === 401 && !NO_REDIRECT.includes(path)) onUnauthorized();
+    if (res.status === 403 && data?.verify) onVerifyNeeded();
     throw new ApiError(res.status, data?.error || `Erro ${res.status}`, data);
   }
   // Mudança feita por esta aba: se ninguém mais mudou nada no meio, já estamos em dia
@@ -51,6 +55,7 @@ export function startPolling({ onChange, onStatus }) {
     try {
       const r = await fetch('/api/version', { credentials: 'same-origin', cache: 'no-store' });
       if (r.status === 401) { onUnauthorized(); return; }
+      if (r.status === 403) { onVerifyNeeded(); return; }
       if (!r.ok) throw new Error(String(r.status));
       const { v } = await r.json();
       onStatus(true);

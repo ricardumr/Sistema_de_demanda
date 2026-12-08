@@ -3,7 +3,8 @@ import { S, itemById, isMeeting, isDone, durationOf, passesFilter, quickPeople, 
 import { $, $$, esc, toast, todayS, fmtDate, uid, download, PRIO_LABEL } from './util.js';
 import { addDays, toMin, fromMin, toICS, pad } from './recur.js';
 import { parseQuick } from './parse.js';
-import { api, startPolling, setUnauthorizedHandler } from './api.js';
+import { api, startPolling, setUnauthorizedHandler, setVerifyHandler } from './api.js';
+import { initAuthFlows, showVerify } from './authflow.js';
 import { render, autosize, updateNowLine, HOUR_H, ICON } from './views.js';
 import * as A from './actions.js';
 import { openNew, openEdit, openAccount, initDialog, refreshActivityIfOpen } from './dialog.js';
@@ -36,11 +37,18 @@ function showAuth(signup) {
   $('#boot').hidden = true;
   $('#app').hidden = true;
   $('#auth').hidden = false;
+  $('#authForm').hidden = false;
+  $('#forgotForm').hidden = true;
+  $('#verifyForm').hidden = true;
   $('#authNameField').hidden = !signup;
   $('#authName').required = signup;
+  $('#authEmailField').hidden = !signup;
+  $('#authEmail').required = signup;
+  $('#authForgotRow').hidden = signup;
+  $('#authUserLabel').textContent = signup ? 'Usuário' : 'Usuário ou email';
   $('#authIntro').textContent = signup
     ? 'Crie a sua conta. Depois, em Amigos, adicione as pessoas com quem quer dividir demandas.'
-    : 'Entre com seu usuário e senha.';
+    : 'Entre com seu usuário (ou email) e senha.';
   $('#authSubmit').textContent = signup ? 'Criar conta e entrar' : 'Entrar';
   $('#authPass').autocomplete = signup ? 'new-password' : 'current-password';
   $('#authSwitchText').textContent = signup ? 'Já tem conta?' : 'Não tem conta?';
@@ -57,16 +65,43 @@ $('#authForm').addEventListener('submit', async e => {
   $('#authError').textContent = '';
   try {
     const body = { username: $('#authUser').value.trim(), password: $('#authPass').value };
-    if (authMode === 'signup') body.name = $('#authName').value.trim();
+    if (authMode === 'signup') {
+      body.name = $('#authName').value.trim();
+      body.email = $('#authEmail').value.trim();
+    }
     const r = await api('POST', authMode === 'signup' ? '/api/signup' : '/api/login', body);
-    S.me = r.user;
     $('#authPass').value = '';
-    await startApp();
+    enter(r, { send: !r.codePending });
   } catch (err) {
     $('#authError').textContent = err.message;
   } finally {
     btn.disabled = false;
   }
+});
+
+// Depois de entrar (login, conta nova, senha redefinida ou email confirmado): com envio de email
+// configurado, quem ainda não confirmou o email vai para a tela do código; os outros, para o sistema.
+// send: já envia o primeiro código. msg: aviso depois de abrir o sistema.
+function enter(r, { send = false, msg = '' } = {}) {
+  S.me = r.user;
+  S.mail = !!r.mail;
+  if (r.mail && !r.user.emailVerified) {
+    if (stopEvents) { stopEvents(); stopEvents = null; }
+    for (const d of $$('dialog[open]')) d.close();
+    showVerify(r, { send });
+    return;
+  }
+  return startApp().then(() => { if (msg) toast(msg); });
+}
+
+initAuthFlows({ onLoggedIn: (r, msg) => enter(r, { msg }), showLogin: () => showAuth(false), logout: () => logout() });
+
+// O servidor passou a exigir a confirmação (ex.: o envio de email foi ligado com a página aberta)
+setVerifyHandler(async () => {
+  try {
+    const r = await api('GET', '/api/session');
+    enter(r, { send: !r.codePending });
+  } catch { /* sem conexão: tenta de novo na próxima ação */ }
 });
 
 setUnauthorizedHandler(() => {
@@ -109,8 +144,7 @@ async function startApp() {
 async function boot() {
   try {
     const r = await api('GET', '/api/session');
-    S.me = r.user;
-    await startApp();
+    await enter(r, { send: !r.codePending });
   } catch (e) {
     if (e.status === 401) showAuth(!!e.data?.setup);
     else showBoot('Não foi possível falar com o servidor. Ele está ligado?', true);

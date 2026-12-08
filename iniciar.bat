@@ -10,8 +10,11 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-if not exist node_modules\@libsql\client (
-  echo Primeira vez: instalando o que o sistema precisa...
+set FALTA=
+if not exist node_modules\@libsql\client set FALTA=1
+if not exist node_modules\nodemailer set FALTA=1
+if defined FALTA (
+  echo Instalando o que o sistema precisa...
   call npm install --omit=dev
   if errorlevel 1 (
     echo Nao foi possivel instalar. Verifique a internet e rode este arquivo de novo.
@@ -19,5 +22,10 @@ if not exist node_modules\@libsql\client (
     exit /b 1
   )
 )
-node server.js --abrir
+rem Configuracoes opcionais (ex.: envio de email) ficam no arquivo .env desta pasta
+if exist .env (
+  node --env-file=.env server.js --abrir
+) else (
+  node server.js --abrir
+)
 pause

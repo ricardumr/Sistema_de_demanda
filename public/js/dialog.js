@@ -684,8 +684,75 @@ export function initDialog() {
   initAccount();
 }
 
-/* ---------------- conta: nome e senha ---------------- */
+/* ---------------- conta: nome, email e senha ---------------- */
 const acc = $('#accountDlg');
+
+// Com envio de email, trocar o email passa por um código (o atual vale até confirmar o novo).
+// Sem envio, o email só fica guardado e é salvo junto com o resto.
+function emailSectionHTML() {
+  if (!S.mail) {
+    return `
+    <label class="field"><span>Email</span><input id="aEmail" type="email" value="${esc(S.me.email || '')}" maxlength="254" autocomplete="email" autocapitalize="none" spellcheck="false"></label>
+    <p class="muted small">Este servidor ainda não envia emails: o endereço fica guardado e a confirmação é pedida quando o envio for ligado.</p>`;
+  }
+  return `
+    <div class="field acc-email">
+      <span>Email</span>
+      <div class="acc-email-cur">
+        <b id="aEmailCur">${esc(S.me.email || 'sem email')}</b>
+        ${S.me.emailVerified ? '<span class="acc-ok">confirmado</span>' : ''}
+        <button type="button" class="btn-link sm" data-acc="edit">Trocar</button>
+      </div>
+      <div class="acc-email-step" id="aEmailStep" hidden>
+        <input id="aEmail" type="email" placeholder="novo@email.com" maxlength="254" autocomplete="email" autocapitalize="none" spellcheck="false" aria-label="Novo email">
+        <button type="button" class="btn-ghost sm" data-acc="send">Enviar código</button>
+      </div>
+      <div class="acc-email-step" id="aCodeStep" hidden>
+        <input id="aCode" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-label="Código recebido">
+        <button type="button" class="btn-primary sm" data-acc="confirm">Confirmar</button>
+      </div>
+      <p id="aEmailMsg" class="muted small" role="status"></p>
+    </div>`;
+}
+
+function emailMsg(text, error = false) {
+  const el = $('#aEmailMsg');
+  el.textContent = text;
+  el.className = error ? 'form-error' : 'muted small';
+}
+
+async function sendEmailCode(btn) {
+  const email = $('#aEmail').value.trim();
+  if (!email) { emailMsg('Digite o novo email.', true); return; }
+  btn.disabled = true;
+  try {
+    await api('POST', '/api/email/code', { email });
+    $('#aCodeStep').hidden = false;
+    $('#aCode').value = '';
+    $('#aCode').focus();
+    emailMsg(`Enviamos um código para ${email}. O email atual continua valendo até você confirmar.`);
+  } catch (e) {
+    emailMsg(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function confirmEmailCode(btn) {
+  btn.disabled = true;
+  try {
+    const r = await api('POST', '/api/email/verify', { code: $('#aCode').value });
+    S.me = r.user;
+    $('#aEmailCur').textContent = r.user.email;
+    $('#aEmailStep').hidden = true;
+    $('#aCodeStep').hidden = true;
+    emailMsg('Email trocado e confirmado.');
+  } catch (e) {
+    emailMsg(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
 
 export function openAccount() {
   $('#accError').textContent = '';
@@ -694,6 +761,7 @@ export function openAccount() {
   $('#accBody').innerHTML = `
     <label class="field"><span>Nome</span><input id="aName" value="${esc(S.me.name)}" maxlength="80" autocomplete="name"></label>
     <p class="muted small">Usuário: <b>${esc(S.me.username)}</b> · é por ele que seus amigos te adicionam.</p>
+    ${emailSectionHTML()}
     <fieldset class="acc-pw">
       <legend>Trocar senha (opcional)</legend>
       <label class="field"><span>Senha atual</span><input id="aCur" type="password" autocomplete="current-password"></label>
@@ -706,6 +774,22 @@ export function openAccount() {
 
 function initAccount() {
   $$('[data-dlg-close]', acc).forEach(b => b.addEventListener('click', () => acc.close()));
+  acc.addEventListener('click', e => {
+    const b = e.target.closest('[data-acc]');
+    if (!b) return;
+    if (b.dataset.acc === 'edit') { $('#aEmailStep').hidden = false; $('#aEmail').focus(); }
+    else if (b.dataset.acc === 'send') sendEmailCode(b);
+    else if (b.dataset.acc === 'confirm') confirmEmailCode(b);
+  });
+  // Enter no email novo ou no código não salva o formulário: envia / confirma
+  acc.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || !S.mail) return;
+    if (e.target.id === 'aEmail') { e.preventDefault(); sendEmailCode($('[data-acc="send"]')); }
+    if (e.target.id === 'aCode') { e.preventDefault(); confirmEmailCode($('[data-acc="confirm"]')); }
+  });
+  acc.addEventListener('input', e => {
+    if (e.target.id === 'aCode') e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6);
+  });
   $('#accountForm').addEventListener('submit', async e => {
     e.preventDefault();
     const err = $('#accError');
@@ -714,6 +798,7 @@ function initAccount() {
     btn.disabled = true;
     try {
       const body = { name: $('#aName').value };
+      if (!S.mail) body.email = $('#aEmail').value;
       if ($('#aNew').value || $('#aCur').value) {
         if ($('#aNew').value !== $('#aNew2').value) throw new Error('As duas novas senhas não são iguais.');
         body.currentPassword = $('#aCur').value;

@@ -48,6 +48,24 @@ export const MAX_LOGIN_FAILS = 8;
 export const SIGNUP_WINDOW_MS = 60 * 60e3;
 export const MAX_SIGNUPS = 10;
 
+// Códigos enviados por email (confirmar o email e redefinir a senha)
+export const CODE_TTL_MS = 15 * 60e3;          // vale por 15 minutos
+export const CODE_MAX_TRIES = 5;               // depois de 5 erros, o código deixa de valer
+export const RESEND_MS = 60e3;                 // espera 1 minuto para pedir outro para o mesmo email
+export const MAIL_WINDOW_MS = 60 * 60e3;
+export const MAX_MAILS = 6;                    // emails por conta, por hora
+export const FORGOT_WINDOW_MS = 60 * 60e3;
+export const MAX_FORGOT = 10;                  // pedidos de "esqueci a senha" por aparelho, por hora
+export const RESET_WINDOW_MS = 15 * 60e3;
+export const MAX_RESET_FAILS = 10;             // códigos errados ao redefinir, por aparelho
+
+export const newCode = () => String(crypto.randomInt(0, 1e6)).padStart(6, '0');
+// O banco guarda só o hash do código, amarrado à conta e ao propósito
+export const codeHash = (userId, purpose, code) => crypto.createHash('sha256').update(`${userId}:${purpose}:${code}`).digest('hex');
+
+export const normEmail = e => String(e ?? '').trim().toLowerCase();
+export const validEmail = e => typeof e === 'string' && e.length <= 254 && /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(e);
+
 export function validUsername(u) {
   return typeof u === 'string' && /^[a-z0-9._-]{2,32}$/i.test(u);
 }
