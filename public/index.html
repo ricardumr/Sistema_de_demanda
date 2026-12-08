@@ -7,6 +7,7 @@
   <title>Demandas</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -146,6 +147,7 @@
             <hr>
             <button role="menuitem" type="button" data-menu="friends">Amigos <span id="friendsBadge" class="menu-badge" hidden></span></button>
             <button role="menuitem" type="button" data-menu="account">Minha conta</button>
+            <button role="menuitem" type="button" data-menu="push">Notificações no celular</button>
             <hr>
             <button role="menuitem" type="button" data-menu="logout">Sair</button>
           </div>
@@ -458,6 +460,19 @@
         <button type="submit" class="btn-primary" id="accSubmit">Salvar</button>
       </footer>
     </form>
+  </dialog>
+
+  <!-- Notificações push: lembretes na barra de notificações, mesmo com o sistema fechado -->
+  <dialog id="pushDlg" class="dlg-small" aria-labelledby="pushTitle">
+    <div class="friends">
+      <header class="dlg-head">
+        <h2 id="pushTitle">Notificações</h2>
+        <span class="spacer"></span>
+        <button type="button" class="icon-btn" data-dlg-close aria-label="Fechar">×</button>
+      </header>
+      <div id="pushBody" class="push-body"></div>
+      <p id="pushError" class="form-error" role="alert"></p>
+    </div>
   </dialog>
 
   <div id="reminders" class="reminders" aria-live="assertive"></div>

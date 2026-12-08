@@ -6,7 +6,9 @@ import { openDb, dbConfigFromEnv } from './db.js';
 import { Store, HttpError, isId } from './store.js';
 import * as auth from './auth.js';
 import * as mail from './mail.js';
+import * as push from './push.js';
 import { localToday } from '../public/js/recur.js';
+import crypto from 'node:crypto';
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(import.meta.dirname, '..', 'data'));
 const ON_VERCEL = !!process.env.VERCEL;
@@ -337,6 +339,58 @@ route('PATCH', '/api/me', async ({ body, session, store }) => {
   }
   return { user: store.selfUser(await store.userById(me.id)) };
 }, { mutates: true, allowUnverified: true });
+
+// --- notificações push (lembretes com o sistema fechado) ---
+route('GET', '/api/push', async ({ session, store }) => {
+  const last = Number(await store.getMeta('push_tick')) || 0;
+  return {
+    publicKey: (await push.vapidKeys(store)).publicKey,
+    devices: (await store.pushSubs(session.user.id)).length,
+    // Na Vercel os lembretes dependem de um agendador chamando /api/push/tick; sem ele, nada é enviado
+    scheduler: ON_VERCEL ? 'externo' : 'servidor',
+    lastTick: last || null,
+  };
+});
+
+route('POST', '/api/push/subscribe', async ({ body, session, store }) => {
+  const s = body.subscription && typeof body.subscription === 'object' ? body.subscription : {};
+  const keys = s.keys && typeof s.keys === 'object' ? s.keys : {};
+  if (!push.validEndpoint(s.endpoint)) throw new HttpError(400, 'Este navegador usa um serviço de notificação desconhecido.');
+  if (!push.validKey(keys.p256dh, 80, 100) || !push.validKey(keys.auth, 16, 32)) throw new HttpError(400, 'Inscrição de notificação inválida.');
+  await store.savePushSub(session.user.id, { endpoint: s.endpoint, p256dh: keys.p256dh, auth: keys.auth }, push.validTz(body.tz) ? body.tz : '');
+  return { ok: true, devices: (await store.pushSubs(session.user.id)).length };
+});
+
+route('POST', '/api/push/unsubscribe', async ({ body, session, store }) => {
+  await store.deletePushSub(String(body.endpoint ?? ''), session.user.id);
+  return { ok: true };
+});
+
+route('POST', '/api/push/test', async ({ body, session, store }) => {
+  const key = `u:${session.user.id}`;
+  if ((await store.attempts('pushtest', key, 3600e3)).count >= 10) throw new HttpError(429, 'Muitos testes seguidos. Tente de novo daqui a pouco.');
+  await store.addAttempt('pushtest', key);
+  const subs = (await store.pushSubs(session.user.id)).filter(s => !body.endpoint || s.endpoint === body.endpoint);
+  if (!subs.length) throw new HttpError(400, 'Este aparelho não está com as notificações ativadas.');
+  if (!(await push.sendTest(store, subs, session.user.name.split(/\s+/)[0]))) {
+    throw new HttpError(502, 'Não foi possível enviar a notificação de teste. Desative e ative de novo neste aparelho.');
+  }
+  return { ok: true };
+});
+
+// Chamado a cada minuto por um agendador (na Vercel não há servidor rodando o tempo todo).
+// Com CRON_SECRET definido, exige a chave: ?key=... ou o cabeçalho Authorization: Bearer ...
+const sameSecret = (a, b) => crypto.timingSafeEqual(
+  crypto.createHash('sha256').update(String(a)).digest(), crypto.createHash('sha256').update(String(b)).digest());
+route('GET', '/api/push/tick', async ({ req, url, store }) => {
+  const secret = process.env.CRON_SECRET;
+  if (secret) {
+    const got = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('key') || '';
+    if (!sameSecret(got, secret)) throw new HttpError(401, 'Chave do agendador incorreta.');
+  }
+  await store.maybePurge();
+  return push.runTick(store);
+}, { public: true });
 
 // --- dados (só o que esta pessoa pode ver) ---
 route('GET', '/api/data', async ({ session, store }) => {

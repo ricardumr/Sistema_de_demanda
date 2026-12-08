@@ -214,6 +214,50 @@ export class Store {
   bumpCodeTries(userId, purpose) { return this.db.run('UPDATE email_codes SET tries = tries + 1 WHERE user_id = ? AND purpose = ?', [userId, purpose]); }
   deleteCode(userId, purpose) { return this.db.run('DELETE FROM email_codes WHERE user_id = ? AND purpose = ?', [userId, purpose]); }
 
+  /* ---------------- configurações guardadas no banco (tabela meta) ---------------- */
+  async getMeta(key) { return (await this.db.get('SELECT value FROM meta WHERE key = ?', [key]))?.value ?? null; }
+  // Grava só se ainda não existe (duas instâncias ao mesmo tempo: fica a primeira) e devolve o valor que ficou
+  async metaOnce(key, value) {
+    await this.db.run('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING', [key, value]);
+    return this.getMeta(key);
+  }
+
+  /* ---------------- notificações push ---------------- */
+  // Um aparelho (endpoint) pertence a uma pessoa; se outra pessoa entrar nele e ativar, passa a ser dela
+  async savePushSub(userId, { endpoint, p256dh, auth }, tz) {
+    const now = Date.now();
+    await this.db.run(`INSERT INTO push_subs (endpoint, user_id, p256dh, auth, tz, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
+                tz = excluded.tz, updated_at = excluded.updated_at`,
+    [endpoint, userId, p256dh, auth, tz, now, now]);
+    // No máximo 20 aparelhos por pessoa: os mais antigos saem
+    await this.db.run(`DELETE FROM push_subs WHERE user_id = ? AND endpoint NOT IN
+              (SELECT endpoint FROM push_subs WHERE user_id = ? ORDER BY updated_at DESC LIMIT 20)`, [userId, userId]);
+  }
+  deletePushSub(endpoint, userId = null) {
+    return userId == null
+      ? this.db.run('DELETE FROM push_subs WHERE endpoint = ?', [endpoint])
+      : this.db.run('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?', [endpoint, userId]);
+  }
+  pushSubs(userId = null) {
+    return userId == null
+      ? this.db.all('SELECT * FROM push_subs ORDER BY user_id, updated_at DESC')
+      : this.db.all('SELECT * FROM push_subs WHERE user_id = ? ORDER BY updated_at DESC', [userId]);
+  }
+  // Marca o aviso como enviado; false se já tinha sido (assim duas conferências ao mesmo tempo não repetem)
+  async claimPushKey(userId, key) {
+    const r = await this.db.run('INSERT INTO push_sent (user_id, key, at) VALUES (?, ?, ?) ON CONFLICT(user_id, key) DO NOTHING',
+      [userId, key, Date.now()]);
+    return r.changes === 1;
+  }
+  // A conferência dos lembretes roda no máximo uma vez a cada minGapMs, mesmo chamada por vários lugares
+  async claimPushTick(now, minGapMs) {
+    await this.db.run(`INSERT INTO meta (key, value) VALUES ('push_tick', '0') ON CONFLICT(key) DO NOTHING`);
+    const r = await this.db.run(`UPDATE meta SET value = ? WHERE key = 'push_tick' AND CAST(value AS INTEGER) <= ?`,
+      [String(now), now - minGapMs]);
+    return r.changes === 1;
+  }
+
   // Limpeza: sessões vencidas, tentativas antigas, códigos vencidos e itens na lixeira há mais de 30 dias.
   // Apaga também o que depende do item (não conta com ON DELETE CASCADE, que no Turso pode estar desligado).
   async purge() {
@@ -223,6 +267,7 @@ export class Store {
     await this.db.run('DELETE FROM sessions WHERE expires_at <= ?', [now]);
     await this.db.run('DELETE FROM attempts WHERE at < ?', [now - 864e5]);
     await this.db.run('DELETE FROM email_codes WHERE expires_at < ?', [now]);
+    await this.db.run('DELETE FROM push_sent WHERE at < ?', [now - 4 * 864e5]);
     for (const t of ['history', 'comments', 'item_members']) {
       await this.db.run(`DELETE FROM ${t} WHERE item_id IN (${gone})`, [old]);
     }

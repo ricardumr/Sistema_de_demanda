@@ -11,6 +11,8 @@ import { openNew, openEdit, openAccount, initDialog, refreshActivityIfOpen } fro
 import { startReminders, toggleReminders, bellState } from './reminders.js';
 import { initDashboardEvents } from './painel.js';
 import { initFriends, openFriends, renderFriends } from './friends.js';
+import { registerSW, syncPush, disablePush } from './push.js';
+import { initPushDialog, openPushDialog } from './pushdlg.js';
 
 const PRIO_CYCLE = { alta: 'media', media: 'baixa', baixa: 'alta' };
 const qText = $('#qText'), qDate = $('#qDate'), qTime = $('#qTime'), qPreview = $('#qPreview');
@@ -113,6 +115,7 @@ setUnauthorizedHandler(() => {
 
 async function logout() {
   A.flushAll();
+  await disablePush().catch(() => {});   // este aparelho para de receber as notificações desta conta
   try { await api('POST', '/api/logout'); } catch { /* sem conexão: sai mesmo assim */ }
   if (stopEvents) { stopEvents(); stopEvents = null; }
   S.me = null;
@@ -134,12 +137,28 @@ async function startApp() {
     started = true;
     startReminders(openEdit);
     setInterval(tick, 30000);
+    registerSW().then(syncPush);
   }
   syncQuick();
   updateBell();
   checkLocalImport();
   if (matchMedia('(min-width: 721px)').matches) qText.focus();
+  openFromUrl(location.href, true);
 }
+
+// Tocar numa notificação abre o sistema em /?abrir=<item>&dia=<data>
+function openFromUrl(href, clean = false) {
+  const u = new URL(href, location.origin);
+  const id = u.searchParams.get('abrir');
+  if (!id) return;
+  if (clean) history.replaceState(null, '', location.pathname);
+  for (const d of $$('dialog[open]')) d.close();
+  if (itemById(id)) openEdit(id, u.searchParams.get('dia'));
+  else toast('Esse item não existe mais ou não está compartilhado com você.');
+}
+navigator.serviceWorker?.addEventListener('message', e => {
+  if (e.data?.type === 'abrir' && S.me) openFromUrl(e.data.url);
+});
 
 async function boot() {
   try {
@@ -553,6 +572,7 @@ menu.addEventListener('click', e => {
     }
     case 'friends': openFriends(); break;
     case 'account': openAccount(); break;
+    case 'push': openPushDialog(); break;
     case 'logout': logout(); break;
   }
 });
@@ -651,6 +671,7 @@ document.addEventListener('keydown', e => {
  * ======================================================= */
 initDialog();
 initFriends();
+initPushDialog();
 A.setNewRequestHandler(list => {
   const n = list[0].name.split(/\s+/)[0];
   toast(list.length > 1 ? `${list.length} pedidos de amizade novos` : `${n} quer ser seu amigo`, openFriends, 'Ver');

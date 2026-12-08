@@ -2,3 +2,7 @@
 data/
 test/
 iniciar.bat
+
+# Senhas locais (na Vercel, as variáveis ficam em Settings > Environment Variables)
+.env
+.env.*

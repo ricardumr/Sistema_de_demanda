@@ -27,9 +27,9 @@ const WD_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 export const WD_LETTER = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 export const WD_ABBR = WD_SHORT;
 
-export function fmtDate(s) {
+// t: o "hoje" de referência (o servidor passa o hoje do fuso da pessoa)
+export function fmtDate(s, t = todayS()) {
   if (!s) return '';
-  const t = todayS();
   const n = diffDays(s, t);
   if (n === 0) return 'Hoje';
   if (n === 1) return 'Amanhã';

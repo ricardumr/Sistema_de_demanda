@@ -609,6 +609,14 @@ dialog.dlg-small { width: min(440px, calc(100vw - 24px)); }
 .friend-name b, .friend-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .friend-actions { display: flex; gap: 6px; flex: none; }
 .friends-empty { padding: 20px 8px; }
+
+/* Notificações push */
+.push-body { display: grid; gap: 10px; }
+.push-body p { margin: 0; line-height: 1.45; }
+.push-state { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.push-warn { color: var(--media); background: var(--media-bg); border-radius: 8px; padding: 8px 10px; }
+.push-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.push-actions button { flex: 1 1 auto; }
 @media (max-width: 480px) {
   .friend { flex-wrap: wrap; }
   .friend-actions { width: 100%; justify-content: flex-end; }

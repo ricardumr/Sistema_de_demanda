@@ -1,9 +1,10 @@
 // Lembretes: aviso do sistema (quando o navegador permite) + aviso na própria página + som.
-// Funcionam enquanto o sistema estiver aberto em alguma aba.
-import { S, isDone, isMeeting } from './state.js';
-import { occurrences, addDays, toMin } from './recur.js';
-import { $, esc, todayS, fmtDate, fmtShort } from './util.js';
-import { urgency, urgencyLabel, dailySlots } from './urgency.js';
+// Estes funcionam enquanto o sistema estiver aberto em alguma aba; com o sistema fechado,
+// quem avisa é o servidor, por notificação push (push.js). Os dois usam o mesmo cálculo (remindcalc.js).
+import { S } from './state.js';
+import { $, esc } from './util.js';
+import { dueReminders, reminderText, reminderUrl, wallNow } from './remindcalc.js';
+import { systemNotify } from './push.js';
 import { ICON } from './views.js';
 
 const KEY_FIRED = 'demandas.lembretes.disparados';
@@ -42,70 +43,28 @@ export async function toggleReminders() {
   return false;
 }
 
-const at = (date, min) => {
-  const [y, m, d] = date.split('-').map(Number);
-  return new Date(y, m - 1, d, Math.floor(min / 60), min % 60).getTime();
-};
-
+// Se abriu o sistema mais tarde, o lembrete do dia toca na hora (a chave evita repetir)
 function check() {
   if (!remindersOn() || !S.me) return;
   const now = Date.now();
-  const t = todayS();
+  const wall = wallNow();
   const fired = loadFired();
   let changed = false;
-
-  for (const it of S.items) {
-    if (!isMeeting(it) && isDone(it)) continue;
-    if (it.assignees.length && !it.assignees.includes(S.me.id)) continue;   // é de outra pessoa
-    if (it.remindAt) {
-      // Lembrete diário: toca no último horário de hoje que já passou (se abriu o sistema mais tarde, toca na hora).
-      // A chave usa a posição do aviso no dia (1º, 2º…), não o horário: mudar o horário não repete o aviso de hoje.
-      let n = -1;
-      for (const [i, m] of dailySlots(it, t).entries()) if (now >= at(t, m)) n = i;
-      if (n < 0) continue;
-      const key = `${it.id}|dia|${t}|${n}`;
-      if (fired[key]) continue;
-      fired[key] = now;
-      changed = true;
-      fire(it, it.date, key, urgency(it, t));
-      continue;
-    }
-    if (it.remind == null || !it.date) continue;
-    for (const d of occurrences(it, addDays(t, -1), addDays(t, 3))) {
-      const ref = at(d, it.start ? toMin(it.start) : 540);   // sem horário: 9h do dia
-      const trigger = ref - it.remind * 60e3;
-      const until = it.start ? ref + 15 * 60e3 : at(d, 1439);
-      if (now < trigger || now > until) continue;
-      const key = `${it.id}|${d}|${it.start || ''}|${it.remind}`;
-      if (fired[key]) continue;
-      fired[key] = now;
-      changed = true;
-      fire(it, d, key);
-    }
+  for (const r of dueReminders(S.items, S.me.id, wall)) {
+    if (fired[r.key]) continue;
+    fired[r.key] = now;
+    changed = true;
+    fire(r, wall.date);
   }
   for (const [k, v] of Object.entries(fired)) if (now - v > 4 * 864e5) { delete fired[k]; changed = true; }
   if (changed) localStorage.setItem(KEY_FIRED, JSON.stringify(fired));
 }
 
-// u: urgência do lembrete diário ({ level, left }); sem ele, é o lembrete de "X minutos antes"
-function fire(it, date, key, u = null) {
-  let body;
-  if (u) body = `${urgencyLabel(u)} · prazo ${fmtShort(it.date)}${it.start ? ` às ${it.start}` : ''}`;
-  else {
-    const when = it.start
-      ? `${date === todayS() ? 'Hoje' : fmtDate(date)} às ${it.start}`
-      : `${isMeeting(it) ? '' : 'Prazo: '}${fmtDate(date)}`;
-    body = [when, it.location].filter(Boolean).join(' · ');
-  }
-  const level = u ? u.level : 0;
-
-  if (canSystemNotify() && Notification.permission === 'granted') {
-    try {
-      // Urgente ou atrasada: o aviso do sistema fica na tela até a pessoa clicar
-      const n = new Notification(it.title, { body, tag: key, icon: '/icon.svg', requireInteraction: level >= 2 });
-      n.onclick = () => { window.focus(); openItem(it.id, date); n.close(); };
-    } catch { /* alguns navegadores não permitem: fica o aviso da página */ }
-  }
+function fire(r, today) {
+  const { it, date, key } = r;
+  const { title, body, level } = reminderText(r, today);
+  // Urgente ou atrasada: o aviso do sistema fica na tela até a pessoa clicar
+  systemNotify(title, { body, tag: key, url: reminderUrl(it, date), urgent: level >= 2 }, () => openItem(it.id, date));
 
   const box = document.createElement('div');
   box.className = `rem card lvl-${level}`;

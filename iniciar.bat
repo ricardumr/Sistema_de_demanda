@@ -13,6 +13,7 @@ if errorlevel 1 (
 set FALTA=
 if not exist node_modules\@libsql\client set FALTA=1
 if not exist node_modules\nodemailer set FALTA=1
+if not exist node_modules\web-push set FALTA=1
 if defined FALTA (
   echo Instalando o que o sistema precisa...
   call npm install --omit=dev

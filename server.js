@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 import { handleApi, getStore, DATA_DIR, SECURITY_HEADERS } from './server/app.js';
 import * as auth from './server/auth.js';
 import { mailMode } from './server/mail.js';
+import { runTick } from './server/push.js';
 import { localToday } from './public/js/recur.js';
 
 const ROOT = import.meta.dirname;
@@ -170,6 +171,15 @@ function openBrowser(url) {
 await store.purge();
 await dailyBackup();
 setInterval(async () => { await dailyBackup(); await store.purge().catch(() => {}); }, 3600e3).unref();
+
+// Lembretes por notificação push: confere no começo de cada minuto e envia os que chegaram na hora
+function schedulePush() {
+  setTimeout(async () => {
+    await runTick(store).catch(e => console.error(new Date().toISOString(), 'falha ao conferir lembretes push:', e.message));
+    schedulePush();
+  }, 60e3 - (Date.now() % 60e3) + 1000).unref();
+}
+schedulePush();
 
 server.on('error', e => {
   if (e.code === 'EADDRINUSE') {

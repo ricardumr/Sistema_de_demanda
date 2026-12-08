@@ -148,6 +148,27 @@ export const MIGRATIONS = [
     PRIMARY KEY (user_id, purpose)
   );
   `,
+
+  // v6: notificações push (aparelhos inscritos e avisos já enviados, para não repetir)
+  `
+  CREATE TABLE push_subs (
+    endpoint   TEXT PRIMARY KEY,                            -- endereço do serviço de push do navegador
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    p256dh     TEXT NOT NULL,                               -- chaves para cifrar a mensagem
+    auth       TEXT NOT NULL,
+    tz         TEXT NOT NULL DEFAULT '',                    -- fuso do aparelho (ex.: America/Sao_Paulo)
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX push_subs_user ON push_subs(user_id);
+
+  CREATE TABLE push_sent (
+    user_id INTEGER NOT NULL,
+    key     TEXT NOT NULL,                                  -- mesma chave do aviso na página
+    at      INTEGER NOT NULL,
+    PRIMARY KEY (user_id, key)
+  );
+  `,
 ];
 
 // Separa um script SQL em comandos (os scripts acima não têm ";" dentro de textos)
