@@ -88,3 +88,15 @@ test('toICS gera eventos com repetição, exceção e lembrete', () => {
   assert.match(ics, /TRIGGER:PT540M/);
   for (const line of ics.split('\r\n')) assert.ok(new TextEncoder().encode(line).length <= 75, line);
 });
+
+test('toICS: lembrete diário vira aviso na véspera e no dia do prazo', () => {
+  const ics = toICS([
+    { id: 'c3', kind: 'demanda', title: 'Proposta', date: '2026-12-20', startDate: '2026-12-01', start: null, end: null, recur: null, remind: null, remindAt: '08:30' },
+    { id: 'd4', kind: 'demanda', title: 'Entrega', date: '2026-12-20', start: '14:00', end: null, recur: null, remind: null, remindAt: '09:00' },
+  ], { stamp: new Date('2026-12-02T12:00:00Z') });
+  const [allDay, timed] = ics.split('BEGIN:VEVENT').slice(1);
+  assert.match(allDay, /TRIGGER:-PT930M/, 'véspera às 8h30 (relativo à meia-noite do prazo)');
+  assert.match(allDay, /TRIGGER:PT510M/, 'dia do prazo às 8h30');
+  assert.match(timed, /TRIGGER:-PT1740M/, 'véspera às 9h (relativo às 14h do prazo)');
+  assert.match(timed, /TRIGGER:-PT300M/, 'dia do prazo às 9h');
+});

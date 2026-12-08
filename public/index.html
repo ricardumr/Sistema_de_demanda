@@ -223,9 +223,11 @@
       <div class="dlg-cols">
         <div class="dlg-main">
           <div class="field-row">
+            <label class="field only-demanda"><span>Data de início</span><input type="date" id="eStartDate"></label>
             <label class="field"><span id="eDateLabel">Prazo</span><input type="date" id="eDate"></label>
-            <label class="field f-time"><span>Início</span><input type="time" id="eStart" step="300"></label>
-            <label class="field f-time"><span>Fim</span><input type="time" id="eEnd" step="300"></label>
+            <span class="row-break only-demanda" aria-hidden="true"></span>
+            <label class="field f-time"><span id="eStartLabel">Início</span><input type="time" id="eStart" step="300"></label>
+            <label class="field f-time"><span id="eEndLabel">Fim</span><input type="time" id="eEnd" step="300"></label>
           </div>
           <p id="eConflict" class="warn" role="status" hidden></p>
 
@@ -246,7 +248,9 @@
               <span>Lembrete</span>
               <select id="eRemind"></select>
             </label>
+            <label class="field f-time" id="eRemindAtField" hidden><span>Horário</span><input type="time" id="eRemindAt" step="300" value="09:00"></label>
           </div>
+          <p id="eRemindDesc" class="muted small recur-desc remind-desc"></p>
 
           <div id="eRecurCustom" class="recur-custom" hidden>
             <div class="field-row">

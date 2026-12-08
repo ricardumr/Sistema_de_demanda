@@ -232,11 +232,16 @@ export function toICS(items, { stamp = new Date(), name = 'Demandas' } = {}) {
       }
     }
 
+    const alarm = m => L.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(it.title)}`,
+      `TRIGGER:${m < 0 ? '-' : ''}PT${Math.abs(m)}M`, 'END:VALARM');
     if (it.remind != null) {
       // Sem horário, o lembrete é relativo às 9h do dia
-      const m = timed ? -it.remind : 540 - it.remind;
-      L.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(it.title)}`,
-        `TRIGGER:${m < 0 ? '-' : ''}PT${Math.abs(m)}M`, 'END:VALARM');
+      alarm(timed ? -it.remind : 540 - it.remind);
+    } else if (it.remindAt && isTime(it.remindAt)) {
+      // Lembrete diário: a agenda externa não repete "todo dia até o prazo"; avisa na véspera e no dia
+      const m = toMin(it.remindAt) - (timed ? toMin(it.start) : 0);
+      alarm(m - 1440);
+      alarm(m);
     }
     L.push('END:VEVENT');
   }

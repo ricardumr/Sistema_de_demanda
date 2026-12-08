@@ -235,6 +235,56 @@ test('cria, valida e edita demanda com histórico', async () => {
   assert.equal(upd.userId, brunoId);
 });
 
+test('demanda com data de início e lembrete diário', async () => {
+  let r = await ana('POST', '/api/items', {
+    title: 'Proposta do cliente', startDate: '2026-12-01', date: '2026-12-20', remindAt: '08:30', remind: 1440,
+  });
+  assert.equal(r.status, 200);
+  let it = r.data.item;
+  assert.equal(it.startDate, '2026-12-01');
+  assert.equal(it.remindAt, '08:30');
+  assert.equal(it.remind, null, 'um tipo de lembrete por vez: o diário vale');
+
+  r = await ana('GET', '/api/data');
+  assert.equal(r.data.items.find(i => i.id === it.id).remindAt, '08:30', 'volta na lista');
+
+  r = await ana('PATCH', `/api/items/${it.id}`, { startDate: '2026-13-01', remindAt: '9h' });
+  assert.equal(r.data.item.startDate, null, 'data inválida vira vazia');
+  assert.equal(r.data.item.remindAt, null, 'horário inválido vira vazio');
+
+  r = await ana('PATCH', `/api/items/${it.id}`, { startDate: '2026-12-25', remindAt: '09:00' });
+  assert.equal(r.data.item.startDate, '2026-12-20', 'início nunca fica depois do prazo');
+  r = await ana('GET', `/api/items/${it.id}/activity`);
+  const last = r.data.history.filter(h => h.action === 'update').at(-1);
+  assert.deepEqual(last.detail.remindAt, [null, '09:00']);
+  assert.deepEqual(last.detail.startDate, [null, '2026-12-20']);
+
+  r = await ana('PATCH', `/api/items/${it.id}`, { date: null });
+  assert.equal(r.data.item.startDate, null, 'sem prazo não há início');
+  assert.equal(r.data.item.remindAt, null, 'nem lembrete diário');
+
+  r = await ana('POST', '/api/items', { kind: 'reuniao', title: 'Alinhamento', startDate: '2026-12-01', date: '2026-12-05', remindAt: '09:00' });
+  assert.equal(r.data.item.startDate, null, 'reunião não tem data de início');
+  assert.equal(r.data.item.remindAt, null);
+
+  // Demanda que se repete: ao concluir, a data de início anda junto, mantendo a distância até o prazo
+  const t = localToday();
+  const due = addDays(t, -7);
+  r = await ana('POST', '/api/items', {
+    title: 'Fechamento semanal', startDate: addDays(due, -3), date: due, remindAt: '09:00', recur: { freq: 'weekly', interval: 1 },
+  });
+  it = r.data.item;
+  r = await ana('PATCH', `/api/items/${it.id}`, { status: 'concluida' });
+  const next = r.data.item;
+  assert.ok(next.date >= t, `próximo prazo ${next.date} a partir de hoje`);
+  assert.equal(next.startDate, addDays(next.date, -3));
+  assert.equal(next.remindAt, '09:00');
+  assert.equal(r.data.prev.startDate, addDays(due, -3));
+  r = await ana('POST', `/api/items/${it.id}/undo-done`, { prev: r.data.prev });
+  assert.equal(r.data.item.date, due);
+  assert.equal(r.data.item.startDate, addDays(due, -3), 'desfazer volta a data de início');
+});
+
 test('concluir demanda que se repete avança para a próxima e o desfazer volta', async () => {
   const t = localToday();
   const start = addDays(t, -14);     // começou há duas semanas, toda semana: está atrasada

@@ -2,7 +2,7 @@
 // amigos e compartilhamento (cada pessoa só vê os itens dos quais é membro).
 // Tudo é assíncrono: o banco pode ser um arquivo local ou o Turso (na Vercel).
 import crypto from 'node:crypto';
-import { isDate, isTime, cleanRule, nextOccurrence, localToday } from '../public/js/recur.js';
+import { isDate, isTime, cleanRule, nextOccurrence, localToday, addDays, diffDays } from '../public/js/recur.js';
 
 export const KINDS = ['demanda', 'reuniao'];
 export const STATUSES = ['afazer', 'andamento', 'aguardando', 'concluida'];
@@ -22,11 +22,11 @@ const idList = v => (Array.isArray(v) ? [...new Set(v.map(Number))].filter(n => 
 const DEFAULTS = {
   kind: 'demanda', title: '', status: 'afazer', prio: 'media', date: null, start: null, end: null,
   location: '', requester: '', assignees: [], participants: '', tags: [], notes: '', checklist: [],
-  recur: null, skip: [], seriesId: null, remind: null,
+  recur: null, skip: [], seriesId: null, remind: null, startDate: null, remindAt: null,
 };
 // Campos cuja mudança aparece no histórico como "mudou X"
-const TRACKED = ['title', 'kind', 'date', 'start', 'end', 'status', 'prio', 'assignees', 'location',
-  'requester', 'participants', 'tags', 'recur', 'remind'];
+const TRACKED = ['title', 'kind', 'date', 'startDate', 'start', 'end', 'status', 'prio', 'assignees', 'location',
+  'requester', 'participants', 'tags', 'recur', 'remind', 'remindAt'];
 const COALESCE_MS = 10 * 60e3;   // edições seguidas de anotações/checklist viram uma linha só
 const PURGE_EVERY_MS = 6 * 3600e3;
 const NOT_FOUND = 'Item não encontrado (pode ter sido excluído ou não estar mais compartilhado com você).';
@@ -61,6 +61,10 @@ function normalize(it) {
     it.recur = rest;
   }
   if (!it.recur) it.skip = [];
+  // Data de início e lembrete diário: só demanda com prazo; o início nunca fica depois do prazo
+  if (!it.date || it.kind !== 'demanda') { it.startDate = null; it.remindAt = null; }
+  if (it.startDate && it.startDate > it.date) it.startDate = it.date;
+  if (it.remindAt) it.remind = null;   // um tipo de lembrete por vez
   return it;
 }
 
@@ -72,7 +76,7 @@ function rowToItem(r, members = []) {
     location: r.location, requester: r.requester, assignees: parseJson(r.assignees, []),
     participants: r.participants, tags: parseJson(r.tags, []), notes: r.notes,
     checklist: parseJson(r.checklist, []), recur: parseJson(r.recur, null), skip: parseJson(r.skip, []),
-    seriesId: r.series_id, remind: r.remind, members,
+    seriesId: r.series_id, remind: r.remind, startDate: r.start_date ?? null, remindAt: r.remind_at ?? null, members,
     createdAt: r.created_at, createdBy: r.created_by, updatedAt: r.updated_at, updatedBy: r.updated_by,
     doneAt: r.done_at, doneBy: r.done_by,
   };
@@ -86,6 +90,7 @@ function itemToRow(it) {
     participants: it.participants, tags: JSON.stringify(it.tags), notes: it.notes,
     checklist: JSON.stringify(it.checklist), recur: it.recur ? JSON.stringify(it.recur) : null,
     skip: JSON.stringify(it.skip), series_id: it.seriesId ?? null, remind: it.remind ?? null,
+    start_date: it.startDate ?? null, remind_at: it.remindAt ?? null,
   };
 }
 
@@ -327,6 +332,8 @@ export class Store {
     if (has('status') && STATUSES.includes(input.status)) out.status = input.status;
     if (has('prio') && PRIOS.includes(input.prio)) out.prio = input.prio;
     if (has('date')) out.date = isDate(input.date) ? input.date : null;
+    if (has('startDate')) out.startDate = isDate(input.startDate) ? input.startDate : null;
+    if (has('remindAt')) out.remindAt = isTime(input.remindAt) ? input.remindAt : null;
     if (has('start')) out.start = isTime(input.start) ? input.start : null;
     if (has('end')) out.end = isTime(input.end) ? input.end : null;
     for (const k of ['location', 'requester', 'participants']) if (has(k)) out[k] = str(input[k], 500).trim();
@@ -349,7 +356,7 @@ export class Store {
               start_time = :start_time, end_time = :end_time, location = :location, requester = :requester,
               assignees = :assignees, participants = :participants, tags = :tags, notes = :notes,
               checklist = :checklist, recur = :recur, skip = :skip, series_id = :series_id, remind = :remind,
-              updated_at = :updated_at, updated_by = :updated_by, done_at = :done_at, done_by = :done_by
+              start_date = :start_date, remind_at = :remind_at, updated_at = :updated_at, updated_by = :updated_by, done_at = :done_at, done_by = :done_by
             WHERE id = :id`, { id, ...itemToRow(it), ...meta });
   }
 
@@ -379,10 +386,10 @@ export class Store {
       doneBy = userId;
     }
     await this.db.run(`INSERT INTO items (id, kind, title, status, prio, date, start_time, end_time, location, requester,
-              assignees, participants, tags, notes, checklist, recur, skip, series_id, remind,
+              assignees, participants, tags, notes, checklist, recur, skip, series_id, remind, start_date, remind_at,
               created_at, created_by, updated_at, updated_by, done_at, done_by)
             VALUES (:id, :kind, :title, :status, :prio, :date, :start_time, :end_time, :location, :requester,
-              :assignees, :participants, :tags, :notes, :checklist, :recur, :skip, :series_id, :remind,
+              :assignees, :participants, :tags, :notes, :checklist, :recur, :skip, :series_id, :remind, :start_date, :remind_at,
               :created_at, :created_by, :updated_at, :updated_by, :done_at, :done_by)`,
     { id, ...itemToRow(it), created_at: createdAt, created_by: ownerId, updated_at: now, updated_by: userId, done_at: doneAt, done_by: doneBy });
     await this.addMembers(id, [ownerId, ...[...memberSet].filter(m => m !== ownerId)]);
@@ -427,12 +434,14 @@ export class Store {
     const becameDone = next.status === 'concluida' && cur.status !== 'concluida';
     const reopened = next.status !== 'concluida' && cur.status === 'concluida';
     if (becameDone) {
-      prev = { status: cur.status, date: cur.date, checklist: cur.checklist };
+      prev = { status: cur.status, date: cur.date, startDate: cur.startDate, checklist: cur.checklist };
       const occ = next.date;
-      // Demanda que se repete: concluir avança para a próxima ocorrência e zera o checklist
+      // Demanda que se repete: concluir avança para a próxima ocorrência e zera o checklist.
+      // A data de início anda junto, mantendo a mesma distância até o prazo.
       if (next.recur && next.kind === 'demanda') {
         const nd = nextOccurrence(next, next.date, localToday());
         if (nd) {
+          if (next.startDate) next.startDate = addDays(nd, -diffDays(next.date, next.startDate));
           next.date = nd;
           next.status = 'afazer';
           next.checklist = next.checklist.map(c => ({ ...c, done: false }));
@@ -450,7 +459,7 @@ export class Store {
     for (const k of TRACKED) {
       if (!(k in f) || same(cur[k], next[k])) continue;
       if ((becameDone || reopened) && k === 'status') continue;
-      if (becameDone && k === 'date') continue;
+      if (becameDone && (k === 'date' || k === 'startDate')) continue;
       changes[k] = [cur[k], next[k]];
     }
     if (Object.keys(changes).length) await this.addHistory(id, userId, 'update', changes);
@@ -466,7 +475,7 @@ export class Store {
   async undoDone(id, prev, userId) {
     const cur = await this.itemFor(id, userId);
     const p = prev && typeof prev === 'object' ? prev : {};
-    const f = this.cleanFields(Object.fromEntries(['status', 'date', 'checklist'].filter(k => k in p).map(k => [k, p[k]])));
+    const f = this.cleanFields(Object.fromEntries(['status', 'date', 'startDate', 'checklist'].filter(k => k in p).map(k => [k, p[k]])));
     const next = normalize({ ...cur, ...f });
     const done = next.status === 'concluida';
     await this.writeItem(id, next, {

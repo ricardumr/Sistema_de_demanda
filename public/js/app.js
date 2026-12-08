@@ -1,10 +1,10 @@
 // Ponto de entrada: login, sincronização em tempo real e todos os eventos da tela.
-import { S, itemById, isMeeting, isDone, durationOf, passesFilter, quickPeople, isOwner } from './state.js';
+import { S, itemById, isMeeting, isDone, durationOf, passesFilter, quickPeople, isOwner, prioOf } from './state.js';
 import { $, $$, esc, toast, todayS, fmtDate, uid, download, PRIO_LABEL } from './util.js';
 import { addDays, toMin, fromMin, toICS, pad } from './recur.js';
 import { parseQuick } from './parse.js';
 import { api, startPolling, setUnauthorizedHandler } from './api.js';
-import { render, autosize, updateNowLine, HOUR_H } from './views.js';
+import { render, autosize, updateNowLine, HOUR_H, ICON } from './views.js';
 import * as A from './actions.js';
 import { openNew, openEdit, openAccount, initDialog, refreshActivityIfOpen } from './dialog.js';
 import { startReminders, toggleReminders, bellState } from './reminders.js';
@@ -214,8 +214,8 @@ function updatePreview() {
   const p = parseQuick(qText.value, { users: quickPeople() });
   const parts = [];
   if (p.kind) parts.push('<span class="tag-p">Reunião</span>');
-  if (p.date) parts.push(`<span class="tag-p">📅 ${esc(fmtDate(p.date))}</span>`);
-  if (p.start) parts.push(`<span class="tag-p">🕑 ${esc(p.end ? `${p.start}–${p.end}` : p.start)}</span>`);
+  if (p.date) parts.push(`<span class="tag-p">${ICON.cal}${esc(fmtDate(p.date))}</span>`);
+  if (p.start) parts.push(`<span class="tag-p">${ICON.clock}${esc(p.end ? `${p.start}–${p.end}` : p.start)}</span>`);
   if (p.prio) parts.push(`<span class="tag-p">Prioridade ${PRIO_LABEL[p.prio]}</span>`);
   for (const t of p.tags) parts.push(`<span class="tag-p">#${esc(t)}</span>`);
   for (const id of p.people) parts.push(`<span class="tag-p">@${esc(S.users.find(u => u.id === id)?.name.split(/\s+/)[0] || '')}</span>`);
@@ -366,7 +366,13 @@ document.addEventListener('click', e => {
     case 'toggle': A.toggleDone(id); break;
     case 'cycle': {
       const it = itemById(id);
-      if (it) A.patchItem(id, { prio: PRIO_CYCLE[it.prio] });
+      if (!it) break;
+      const next = PRIO_CYCLE[it.prio];
+      A.patchItem(id, { prio: next }).then(r => {
+        // Com lembrete diário perto do prazo, a prioridade que aparece pode continuar maior que a definida
+        const cur = r && itemById(id);
+        if (cur && prioOf(cur) !== next) toast(`Prioridade definida: ${PRIO_LABEL[next]}. Aparece como ${PRIO_LABEL[prioOf(cur)]} porque o prazo está perto.`);
+      });
       break;
     }
     case 'edit': openEdit(id, occ); break;

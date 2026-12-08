@@ -207,7 +207,8 @@ main {
 }
 .qa-preview { font-size: 13px; color: var(--muted); padding: 8px 6px 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .qa-preview:empty { display: none; }
-.tag-p { background: var(--surface-2); border-radius: 6px; padding: 1px 7px; color: var(--text); }
+.tag-p { display: inline-flex; align-items: center; gap: 4px; background: var(--surface-2); border-radius: 6px; padding: 1px 7px; color: var(--text); }
+.tag-p svg { width: 13px; height: 13px; color: var(--muted); }
 
 .prio-pick, .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface-2); flex: none; }
 .prio-pick button, .seg button {
@@ -300,6 +301,12 @@ a.loc:hover { text-decoration: underline; }
 .badge.prio-alta  { background: var(--alta-bg);  color: var(--alta); }
 .badge.prio-media { background: var(--media-bg); color: var(--media); }
 .badge.prio-baixa { background: var(--baixa-bg); color: var(--baixa); }
+.badge.up { box-shadow: inset 0 0 0 1.5px currentColor; }   /* subiu sozinha: prazo perto */
+
+/* lembrete diário: a cor acompanha o quanto o prazo está perto */
+.daily { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; color: var(--muted); }
+.daily.lvl-1 { color: var(--media); }
+.daily.lvl-2, .daily.lvl-3 { color: var(--alta); }
 .status { border-radius: 6px; padding: 1px 8px; font-size: 12px; font-weight: 700; }
 .status.st-andamento { background: var(--st-andamento-bg); color: var(--st-andamento); }
 .status.st-aguardando { background: var(--st-aguardando-bg); color: var(--st-aguardando); }
@@ -478,10 +485,10 @@ dialog.dlg-small { width: min(440px, calc(100vw - 24px)); }
 #editForm { padding: 16px 20px 18px; display: grid; gap: 12px; }
 .dlg-head { display: flex; align-items: center; gap: 8px; }
 .e-title {
-  width: 100%; border: 0; border-bottom: 2px solid var(--border); background: transparent; outline: 0;
-  font-size: 20px; font-weight: 650; padding: 6px 2px 8px;
+  width: 100%; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); outline: 0;
+  font-size: 20px; font-weight: 650; padding: 8px 12px;
 }
-.e-title:focus { border-bottom-color: var(--accent); }
+.e-title:focus { border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); }
 .occ-note { margin: 0; font-size: 13px; color: var(--muted); background: var(--surface-2); border-radius: 8px; padding: 6px 10px; }
 .dlg-cols { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .dlg-main, .dlg-side { display: grid; gap: 12px; min-width: 0; }
@@ -491,6 +498,7 @@ dialog.dlg-small { width: min(440px, calc(100vw - 24px)); }
 .field-row { display: flex; flex-wrap: wrap; gap: 12px; }
 .field-row .field { flex: 1 1 150px; }
 .field-row .f-time { flex: 0 1 120px; }
+.row-break { flex-basis: 100%; height: 0; }   /* demanda: datas numa linha, horários na outra */
 .field-head { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .inline { display: flex; gap: 8px; }
 .inline input { width: 72px; }
@@ -501,6 +509,7 @@ dialog.dlg-small { width: min(440px, calc(100vw - 24px)); }
 .recur-custom { display: grid; gap: 10px; padding: 10px; border: 1px dashed var(--border); border-radius: 10px; }
 .recur-desc { margin: -4px 2px 0; }
 .recur-desc:empty { display: none; }
+.remind-desc { line-height: 1.45; }
 .weekday-pick { display: flex; gap: 6px; }
 .weekday-pick button {
   width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-2);
@@ -595,7 +604,12 @@ dialog.dlg-small { width: min(440px, calc(100vw - 24px)); }
 /* ---------- Lembretes ---------- */
 .reminders { position: fixed; right: 16px; top: 70px; z-index: 60; display: grid; gap: 8px; width: min(360px, calc(100vw - 32px)); }
 .rem { display: flex; align-items: center; gap: 10px; padding: 12px; border-left: 4px solid var(--accent); animation: pop .25s ease-out; }
-.rem-ico { font-size: 20px; }
+.rem.lvl-1 { border-left-color: var(--media); }
+.rem.lvl-2, .rem.lvl-3 { border-left-color: var(--alta); background: linear-gradient(var(--alta-bg), var(--alta-bg)), var(--surface); }
+.rem-ico { display: inline-flex; color: var(--accent); }
+.rem-ico svg { width: 22px; height: 22px; }
+.rem.lvl-1 .rem-ico { color: var(--media); }
+.rem.lvl-2 .rem-ico, .rem.lvl-3 .rem-ico { color: var(--alta); }
 .rem-text { flex: 1; display: grid; gap: 2px; min-width: 0; font-size: 14px; }
 .rem-text b { overflow-wrap: anywhere; }
 .rem-text span { color: var(--muted); font-size: 13px; }

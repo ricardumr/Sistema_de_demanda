@@ -1,6 +1,7 @@
 // Estado da aplicação e consultas sobre ele (filtros, ocorrências, conflitos).
 import { occurrences, nextOccurrence, addDays, toMin } from './recur.js';
 import { norm, todayS, PRIO_W } from './util.js';
+import { effPrio } from './urgency.js';
 
 const savedView = localStorage.getItem('demandas.view');
 const savedMode = localStorage.getItem('demandas.calmode');
@@ -35,6 +36,8 @@ export const itemById = id => S.items.find(i => i.id === id);
 export const userById = id => S.users.find(u => u.id === id);
 export const isDone = it => it.status === 'concluida';
 export const isMeeting = it => it.kind === 'reuniao';
+// Prioridade que vale hoje: com lembrete diário, sobe sozinha conforme o prazo chega (não é gravada)
+export const prioOf = it => effPrio(it, todayS());
 
 /* ---------------- amigos e compartilhamento ---------------- */
 export const isFriend = id => S.friends.some(f => f.id === id);
@@ -76,7 +79,7 @@ export function matchesSearch(it, q) {
 export function passesFilter(it) {
   const f = S.filters;
   if (f.kind && it.kind !== f.kind) return false;
-  if (f.prio !== 'todas' && (isMeeting(it) || it.prio !== f.prio)) return false;
+  if (f.prio !== 'todas' && (isMeeting(it) || prioOf(it) !== f.prio)) return false;
   if (f.people === 'none') { if (it.assignees.length) return false; }
   else if (f.people === 'shared') { if (!isShared(it)) return false; }
   else if (f.people === 'private') { if (isShared(it)) return false; }
@@ -127,7 +130,7 @@ const timeKey = e => (e.it.start ? toMin(e.it.start) : 24 * 60);
 export const byWhen = (a, b) =>
   (a.date || '9999-99-99').localeCompare(b.date || '9999-99-99') ||
   timeKey(a) - timeKey(b) ||
-  PRIO_W[a.it.prio] - PRIO_W[b.it.prio] ||
+  PRIO_W[prioOf(a.it)] - PRIO_W[prioOf(b.it)] ||
   a.it.createdAt - b.it.createdAt;
 
 // Itens com horário que se sobrepõem a um horário candidato, para as mesmas pessoas

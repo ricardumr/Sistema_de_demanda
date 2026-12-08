@@ -3,6 +3,7 @@ import { S, itemById, userById, isMeeting, conflictsFor, isFriend, quickPeople, 
 import { $, $$, esc, toast, todayS, fmtDate, fmtShort, fmtTime, relTime, uid, download, norm, STATUS_LABEL, PRIO_LABEL, WD_LETTER } from './util.js';
 import { addDays, diffDays, weekday, describeRule, toICS, toMin, fromMin } from './recur.js';
 import { parseQuick } from './parse.js';
+import { describeDaily } from './urgency.js';
 import { api } from './api.js';
 import {
   createItem, patchItem, deleteItem, leaveItem, detachOccurrence, cancelOccurrence, doneToast,
@@ -21,13 +22,29 @@ const REMIND_DAY = [['', 'Sem lembrete'], ['0', 'No dia, às 9h'], ['1440', '1 d
 const WD_LONG = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 const ATA = 'PAUTA\n- \n\nDECISÕES\n- \n\nENCAMINHAMENTOS\n- ';
 
+const REMIND_DAILY = ['daily', 'Todo dia'];
+
 /* ---------------- preencher / ler ---------------- */
+// value: minutos antes, 'daily' (lembrete diário, só demanda) ou ''
 function setRemindOptions(timed, value) {
   const list = (timed ? REMIND_TIMED : REMIND_DAY).slice();
-  const v = value == null || value === '' ? '' : String(value);
+  if (ed?.kind !== 'reuniao') list.splice(1, 0, REMIND_DAILY);
+  let v = value == null || value === '' ? '' : String(value);
+  if (v === 'daily' && ed?.kind === 'reuniao') v = '';
   if (v && !list.some(o => o[0] === v)) list.push([v, `${v} min antes`]);
   $('#eRemind').innerHTML = list.map(([val, label]) => `<option value="${val}">${label}</option>`).join('');
   $('#eRemind').value = v;
+  syncRemindUI();
+}
+
+// Horário do lembrete diário e a explicação, com as datas, de como ele vai ficando mais insistente
+function syncRemindUI() {
+  if (!ed) return;
+  const daily = $('#eRemind').value === 'daily';
+  $('#eRemindAtField').hidden = !daily;
+  $('#eRemindDesc').textContent = daily
+    ? describeDaily({ date: $('#eDate').value || null, startDate: $('#eStartDate').value || null, remindAt: $('#eRemindAt').value || '09:00' })
+    : '';
 }
 
 function ruleToPreset(r) {
@@ -90,11 +107,14 @@ const parseTags = s => [...new Set(s.split(/[,\s]+/).map(t => t.trim().replace(/
 
 function read() {
   const start = $('#eStart').value || null;
+  const rv = $('#eRemind').value;
+  const daily = rv === 'daily' && ed.kind === 'demanda';
   return {
     ...(ed.owner ? { members: [...ed.members].sort((a, b) => a - b) } : {}),
     kind: ed.kind,
     title: $('#eTitle').value.trim(),
     date: $('#eDate').value || null,
+    startDate: ed.kind === 'demanda' ? $('#eStartDate').value || null : null,
     start,
     end: start ? $('#eEnd').value || null : null,
     status: $('#eStatus').value,
@@ -107,7 +127,8 @@ function read() {
     notes: $('#eNotes').value,
     checklist: ed.checklist.filter(c => c.text.trim()).map(c => ({ id: c.id, text: c.text.trim(), done: c.done })),
     recur: readRule(),
-    remind: $('#eRemind').value === '' ? null : Number($('#eRemind').value),
+    remind: rv === '' || rv === 'daily' ? null : Number(rv),
+    remindAt: daily ? $('#eRemindAt').value || '09:00' : null,
   };
 }
 
@@ -116,7 +137,9 @@ function setKind(kind) {
   const meeting = kind === 'reuniao';
   form.classList.toggle('is-reuniao', meeting);
   $$('#eKind button').forEach(b => { const on = b.dataset.k === kind; b.classList.toggle('sel', on); b.setAttribute('aria-checked', on); });
-  $('#eDateLabel').textContent = meeting ? 'Data' : 'Prazo';
+  $('#eDateLabel').textContent = meeting ? 'Data' : 'Data de fim (prazo)';
+  $('#eStartLabel').textContent = meeting ? 'Início' : 'Hora início';
+  $('#eEndLabel').textContent = meeting ? 'Fim' : 'Hora fim';
   $('#ePeopleLabel').textContent = meeting ? 'Quem da equipe participa' : 'Responsáveis';
   $('#eNotesLabel').textContent = meeting ? 'Ata / anotações' : 'Anotações';
   $('#eNotes').placeholder = meeting ? 'Use “Modelo de ata” para começar: pauta, decisões e encaminhamentos.' : 'Detalhes, contatos, links…';
@@ -196,6 +219,8 @@ function fill(v, meta) {
   $('#eHeading').textContent = meta.id ? 'Editar' : 'Novo item';
   $('#eTitle').value = v.title || '';
   $('#eDate').value = v.date || '';
+  $('#eStartDate').value = v.startDate || '';
+  $('#eRemindAt').value = v.remindAt || '09:00';
   $('#eStart').value = v.start || '';
   $('#eEnd').value = v.end || '';
   lastStart = v.start || null;
@@ -206,7 +231,7 @@ function fill(v, meta) {
   $('#eTags').value = (v.tags || []).join(', ');
   $('#eNotes').value = v.notes || '';
   $('#eCheckNew').value = '';
-  setRemindOptions(!!v.start, v.remind);
+  setRemindOptions(!!v.start, v.remindAt && v.kind !== 'reuniao' ? 'daily' : v.remind);
   $('#eRepeat').value = ruleToPreset(v.recur);
   fillCustom(v.recur, v.date);
   setKind(v.kind);
@@ -292,7 +317,13 @@ function diffFields(it, f, occ) {
 async function save() {
   const f = read();
   if (!f.title) { $('#eTitle').focus(); toast('Escreva o título.'); return; }
-  if (f.recur && !f.date) { $('#eDate').focus(); toast('Para repetir, escolha a data de início.'); return; }
+  if (f.recur && !f.date) { $('#eDate').focus(); toast(`Para repetir, escolha ${isMeeting(f) ? 'a data' : 'o prazo'}.`); return; }
+  if ((f.startDate || f.remindAt) && !f.date) {
+    $('#eDate').focus();
+    toast(f.startDate ? 'Escolha também a data de fim (prazo).' : 'Para o lembrete diário, escolha a data de fim (prazo).');
+    return;
+  }
+  if (f.startDate && f.startDate > f.date) { $('#eStartDate').focus(); toast('A data de início precisa ser antes do prazo.'); return; }
 
   if (!ed.id) {
     const onCreated = ed.onCreated;
@@ -399,7 +430,9 @@ const REMIND_LABEL = Object.fromEntries([...REMIND_TIMED, ...REMIND_DAY].filter(
 function describeChange(k, a, b, it) {
   switch (k) {
     case 'title': return `renomeou para “${b}”`;
-    case 'date': return b ? `mudou a data para ${fmtShort(b)}` : 'tirou a data';
+    case 'date': return b ? `mudou ${it && !isMeeting(it) ? 'o prazo' : 'a data'} para ${fmtShort(b)}` : 'tirou a data';
+    case 'startDate': return b ? `mudou a data de início para ${fmtShort(b)}` : 'tirou a data de início';
+    case 'remindAt': return b ? `lembrete: todo dia às ${b}, até o prazo` : 'tirou o lembrete diário';
     case 'start': return b ? `mudou o início para ${b}` : 'tirou o horário';
     case 'end': return b ? `mudou o fim para ${b}` : 'tirou o horário de fim';
     case 'status': return `mudou o status para ${STATUS_LABEL[b] || b}`;
@@ -433,7 +466,10 @@ function describeHistory(h, it) {
       if (h.detail?.removed?.length) parts.push(`deixou de compartilhar com ${names(h.detail.removed) || 'alguém'}`);
       return parts.join('; ') || 'mudou o compartilhamento';
     }
-    case 'update': return Object.entries(h.detail || {}).map(([k, [a, b]]) => describeChange(k, a, b, it)).join('; ');
+    case 'update': return Object.entries(h.detail || {})
+      // trocou "X min antes" por "todo dia" (ou o contrário): uma frase só
+      .filter(([k]) => !(k === 'remind' && h.detail.remindAt?.[1]) && !(k === 'remindAt' && h.detail.remind?.[1] != null))
+      .map(([k, [a, b]]) => describeChange(k, a, b, it)).join('; ');
     default: return h.action;
   }
 }
@@ -501,6 +537,7 @@ export function initDialog() {
     if (b.dataset.k === 'reuniao' && $('#eStart').value && !$('#eEnd').value) {
       $('#eEnd').value = fromMin(Math.min(toMin($('#eStart').value) + 60, 1439));
     }
+    setRemindOptions(!!$('#eStart').value, $('#eRemind').value);   // lembrete diário é só de demanda
     updateConflict();
   });
   $('#ePrio').addEventListener('click', e => { const b = e.target.closest('button[data-p]'); if (b) setPrio(b.dataset.p); });
@@ -545,8 +582,16 @@ export function initDialog() {
     const rule = readRule();
     fillCustom($('#eRepeat').value === 'custom' ? rule : null, $('#eDate').value);
     syncRepeatUI();
+    syncRemindUI();
     updateConflict();
   });
+  // Com data de início, a ideia é ser lembrado todo dia até o prazo: já sugere o lembrete diário
+  $('#eStartDate').addEventListener('change', () => {
+    if ($('#eStartDate').value && $('#eRemind').value === '' && ed.kind === 'demanda') $('#eRemind').value = 'daily';
+    syncRemindUI();
+  });
+  $('#eRemind').addEventListener('change', syncRemindUI);
+  $('#eRemindAt').addEventListener('change', syncRemindUI);
 
   let prevPreset = '';
   $('#eRepeat').addEventListener('focus', () => { prevPreset = $('#eRepeat').value; });

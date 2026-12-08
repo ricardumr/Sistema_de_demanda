@@ -1,7 +1,7 @@
 // Desenho das telas: Lista, Agenda (mês/semana/dia), Quadro e Anotações.
 import {
   S, userById, isDone, isMeeting, userColor, allTags, passesFilter, durationOf,
-  entriesInRange, listEntries, byWhen, matchesSearch, isShared, sharedLabel,
+  entriesInRange, listEntries, byWhen, matchesSearch, isShared, sharedLabel, prioOf,
 } from './state.js';
 import {
   $, $$, esc, norm, cap, firstLine, todayS, nowMinutes, fmtDate, fmtShort, fmtLong, fmtTime,
@@ -9,6 +9,7 @@ import {
 } from './util.js';
 import { addDays, weekday, toMin, describeRule, nextOccurrence } from './recur.js';
 import { renderDashboard } from './painel.js';
+import { urgency, urgencyLabel } from './urgency.js';
 
 export const HOUR_H = 44;   // altura de uma hora na visão de semana/dia (px)
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -23,6 +24,8 @@ export const ICON = {
   pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
   share: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
   video: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
 };
 
 /* ---------------- pedaços reutilizados ---------------- */
@@ -46,6 +49,29 @@ function checklistHTML(it) {
   return `<span class="chk-prog${n === it.checklist.length ? ' full' : ''}" title="Checklist: ${n} de ${it.checklist.length}">${ICON.check}${n}/${it.checklist.length}</span>`;
 }
 
+// Prioridade que vale hoje; com "↑" quando subiu sozinha por causa do prazo (lembrete diário)
+function prioBadge(it, { button = false } = {}) {
+  const ep = prioOf(it);
+  const up = ep !== it.prio;
+  const tip = (up ? `Subiu de ${PRIO_LABEL[it.prio]} para ${PRIO_LABEL[ep]} porque o prazo está perto. ` : '')
+    + (button ? (up ? 'Clique para trocar a prioridade definida.' : 'Clique para trocar a prioridade') : '');
+  const label = `${PRIO_LABEL[ep]}${up ? ' ↑' : ''}`;
+  return button
+    ? `<button type="button" class="badge prio-${ep}${up ? ' up' : ''}" data-act="cycle" title="${esc(tip)}">${label}</button>`
+    : `<span class="badge prio-${ep}${up ? ' up' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${label}</span>`;
+}
+
+// Sino do lembrete diário: a cor mostra o quanto o prazo está perto
+function dailyHTML(it) {
+  const u = urgency(it, todayS());
+  if (!u) return '';
+  const tip = `${u.level ? urgencyLabel(u) + ' · ' : ''}Lembrete todo dia às ${it.remindAt}${it.startDate ? `, desde ${fmtShort(it.startDate)}` : ''}, até concluir`;
+  return `<span class="daily lvl-${u.level}" title="${esc(tip)}" aria-label="${esc(tip)}">${ICON.bell}${esc(it.remindAt)}</span>`;
+}
+
+// "05/12 → Sex, 12/12" quando a demanda tem data de início
+const periodPrefix = it => (!isMeeting(it) && it.startDate && it.startDate !== it.date ? `${fmtShort(it.startDate)} → ` : '');
+
 const meetingEnd = it => (it.end ? toMin(it.end) : toMin(it.start) + 60);
 
 function notesPlaceholder(it) {
@@ -60,7 +86,7 @@ export function itemHTML({ it, date }, { withNotes = false } = {}) {
   const done = !meeting && isDone(it);
   const overdue = !meeting && !done && it.date && it.date < t;
   const past = meeting && date && (date < t || (date === t && it.start && meetingEnd(it) <= nowMinutes()));
-  const cls = ['task', `prio-${it.prio}`, `kind-${it.kind}`];
+  const cls = ['task', `prio-${meeting ? it.prio : prioOf(it)}`, `kind-${it.kind}`];
   if (done) cls.push('done');
   if (overdue) cls.push('overdue');
   if (past) cls.push('past');
@@ -72,9 +98,10 @@ export function itemHTML({ it, date }, { withNotes = false } = {}) {
 
   const meta = [];
   if (!meeting && !done && it.status !== 'afazer') meta.push(`<span class="status st-${it.status}">${STATUS_LABEL[it.status]}</span>`);
-  if (!meeting) meta.push(`<button type="button" class="badge prio-${it.prio}" data-act="cycle" title="Clique para trocar a prioridade">${PRIO_LABEL[it.prio]}</button>`);
-  const when = date ? fmtDate(date) + (it.start ? ` · ${fmtTime(it.start, it.end)}` : '') : (withNotes ? 'Sem data' : '');
+  if (!meeting) meta.push(prioBadge(it, { button: true }));
+  const when = date ? periodPrefix(it) + fmtDate(date) + (it.start ? ` · ${fmtTime(it.start, it.end)}` : '') : (withNotes ? 'Sem data' : '');
   if (when) meta.push(`<span class="due">${ICON.cal}${esc(when)}</span>`);
+  if (!meeting && !done) meta.push(dailyHTML(it));
   if (it.recur) meta.push(`<span class="ico" title="${esc(describeRule(it.recur, it.date))}">${ICON.repeat}</span>`);
   meta.push(sharedHTML(it));
   if (meeting && it.location) meta.push(locationHTML(it.location));
@@ -137,7 +164,7 @@ function renderSummary() {
   const late = dem.filter(it => it.date && it.date < t).length;
   const forToday = dem.filter(it => it.date === t).length;
   const waiting = dem.filter(it => it.status === 'aguardando').length;
-  const high = dem.filter(it => it.prio === 'alta').length;
+  const high = dem.filter(it => prioOf(it) === 'alta').length;
   const meetings = entriesInRange(t, t, { filter: false }).filter(e => isMeeting(e.it)).length;
   $('#summary').innerHTML = dem.length || meetings ? [
     `<b>${dem.length}</b> em aberto`,
@@ -206,7 +233,7 @@ const cellSort = (a, b) => (isDone(a.it) && !isMeeting(a.it)) - (isDone(b.it) &&
 
 function pillHTML({ it, date, ghost }) {
   const meeting = isMeeting(it);
-  const cls = ['pill', meeting ? 'kind-reuniao' : `prio-${it.prio}`];
+  const cls = ['pill', meeting ? 'kind-reuniao' : `prio-${ghost ? it.prio : prioOf(it)}`];
   if (!meeting && isDone(it)) cls.push('done');
   if (ghost) cls.push('ghost');
   const tip = `${it.start ? fmtTime(it.start, it.end) + ' · ' : ''}${it.title}${ghost ? ' (prevista)' : ''}${it.notes.trim() ? ' — tem anotações' : ''}`;
@@ -214,7 +241,7 @@ function pillHTML({ it, date, ghost }) {
 }
 
 function dotClass({ it, ghost }) {
-  const c = isMeeting(it) ? 'kind-reuniao' : `prio-${it.prio}`;
+  const c = isMeeting(it) ? 'kind-reuniao' : `prio-${ghost ? it.prio : prioOf(it)}`;
   return `${c}${!isMeeting(it) && isDone(it) ? ' done' : ''}${ghost ? ' ghost' : ''}`;
 }
 
@@ -286,7 +313,7 @@ function evHTML(ev) {
   const meeting = isMeeting(it);
   const top = ev.s / 60 * HOUR_H;
   const h = Math.max((Math.min(ev.e, 1440) - ev.s) / 60 * HOUR_H, 20);
-  const cls = ['ev', meeting ? 'kind-reuniao' : `prio-${it.prio}`];
+  const cls = ['ev', meeting ? 'kind-reuniao' : `prio-${ghost ? it.prio : prioOf(it)}`];
   if (!meeting && isDone(it)) cls.push('done');
   if (ghost) cls.push('ghost');
   if (h < 36) cls.push('short');
@@ -362,8 +389,9 @@ export const BOARD_COLS = [['afazer', 'A fazer'], ['andamento', 'Em andamento'],
 function cardHTML(it) {
   const t = todayS();
   const overdue = !isDone(it) && it.date && it.date < t;
-  const meta = [`<span class="badge prio-${it.prio}">${PRIO_LABEL[it.prio]}</span>`];
-  if (it.date) meta.push(`<span class="due${overdue ? ' late' : ''}">${ICON.cal}${esc(fmtDate(it.date))}${it.start ? ` · ${it.start}` : ''}</span>`);
+  const meta = [prioBadge(it)];
+  if (it.date) meta.push(`<span class="due${overdue ? ' late' : ''}">${ICON.cal}${esc(periodPrefix(it) + fmtDate(it.date))}${it.start ? ` · ${it.start}` : ''}</span>`);
+  if (!isDone(it)) meta.push(dailyHTML(it));
   if (it.recur) meta.push(`<span class="ico" title="${esc(describeRule(it.recur, it.date))}">${ICON.repeat}</span>`);
   meta.push(sharedHTML(it));
   meta.push(checklistHTML(it));
@@ -371,7 +399,7 @@ function cardHTML(it) {
   const foot = it.tags.length || it.assignees.length
     ? `<div class="bc-foot">${it.tags.map(tagHTML).join('')}<span class="spacer"></span>${peopleHTML(it)}</div>` : '';
   return `
-    <article class="bcard prio-${it.prio}${isDone(it) ? ' done' : ''}" draggable="true" data-act="edit" data-id="${esc(it.id)}" tabindex="0" aria-label="${esc(it.title)}">
+    <article class="bcard prio-${prioOf(it)}${isDone(it) ? ' done' : ''}" draggable="true" data-act="edit" data-id="${esc(it.id)}" tabindex="0" aria-label="${esc(it.title)}">
       <div class="bc-title">${esc(it.title)}</div>
       ${it.requester ? `<div class="bc-req">de ${esc(it.requester)}</div>` : ''}
       <div class="t-meta">${meta.join('')}</div>

@@ -124,6 +124,12 @@ export const MIGRATIONS = [
   );
   CREATE INDEX attempts_key ON attempts(kind, key, at);
   `,
+
+  // v4: demandas com data de início e lembrete diário num horário, até o prazo
+  `
+  ALTER TABLE items ADD COLUMN start_date TEXT;     -- AAAA-MM-DD: quando a demanda começa
+  ALTER TABLE items ADD COLUMN remind_at  TEXT;     -- HH:MM: lembrete todo dia nesse horário
+  `,
 ];
 
 // Separa um script SQL em comandos (os scripts acima não têm ";" dentro de textos)

@@ -1,5 +1,5 @@
 // Painel: indicadores e gráficos simples (uma série, uma cor; dica ao passar o mouse; tabela equivalente).
-import { S, isDone, isMeeting, userById, itemById, entriesInRange, durationOf } from './state.js';
+import { S, isDone, isMeeting, userById, itemById, entriesInRange, durationOf, prioOf } from './state.js';
 import { $, esc, todayS, fmtShort, fmtDate, STATUS_LABEL, PRIO_LABEL } from './util.js';
 import { addDays, weekday, localToday } from './recur.js';
 
@@ -106,7 +106,7 @@ export function renderDashboard() {
   perWeek[perWeek.length - 1].short = 'Esta';
 
   const byStatus = ['afazer', 'andamento', 'aguardando'].map(s => ({ label: STATUS_LABEL[s], value: open.filter(it => it.status === s).length }));
-  const byPrio = ['alta', 'media', 'baixa'].map(p => ({ label: PRIO_LABEL[p], value: open.filter(it => it.prio === p).length }));
+  const byPrio = ['alta', 'media', 'baixa'].map(p => ({ label: PRIO_LABEL[p], value: open.filter(it => prioOf(it) === p).length }));
   const byPerson = [
     ...S.users.map(u => ({ label: u.name, value: open.filter(it => it.assignees.includes(u.id)).length })),
     { label: 'Sem responsável', value: open.filter(it => !it.assignees.length).length },

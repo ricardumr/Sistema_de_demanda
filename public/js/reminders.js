@@ -2,7 +2,9 @@
 // Funcionam enquanto o sistema estiver aberto em alguma aba.
 import { S, isDone, isMeeting } from './state.js';
 import { occurrences, addDays, toMin } from './recur.js';
-import { $, esc, todayS, fmtDate } from './util.js';
+import { $, esc, todayS, fmtDate, fmtShort } from './util.js';
+import { urgency, urgencyLabel, dailySlots } from './urgency.js';
+import { ICON } from './views.js';
 
 const KEY_FIRED = 'demandas.lembretes.disparados';
 const KEY_ON = 'demandas.lembretes.ativos';
@@ -53,9 +55,22 @@ function check() {
   let changed = false;
 
   for (const it of S.items) {
-    if (it.remind == null || !it.date) continue;
     if (!isMeeting(it) && isDone(it)) continue;
     if (it.assignees.length && !it.assignees.includes(S.me.id)) continue;   // é de outra pessoa
+    if (it.remindAt) {
+      // Lembrete diário: toca no último horário de hoje que já passou (se abriu o sistema mais tarde, toca na hora).
+      // A chave usa a posição do aviso no dia (1º, 2º…), não o horário: mudar o horário não repete o aviso de hoje.
+      let n = -1;
+      for (const [i, m] of dailySlots(it, t).entries()) if (now >= at(t, m)) n = i;
+      if (n < 0) continue;
+      const key = `${it.id}|dia|${t}|${n}`;
+      if (fired[key]) continue;
+      fired[key] = now;
+      changed = true;
+      fire(it, it.date, key, urgency(it, t));
+      continue;
+    }
+    if (it.remind == null || !it.date) continue;
     for (const d of occurrences(it, addDays(t, -1), addDays(t, 3))) {
       const ref = at(d, it.start ? toMin(it.start) : 540);   // sem horário: 9h do dia
       const trigger = ref - it.remind * 60e3;
@@ -72,23 +87,30 @@ function check() {
   if (changed) localStorage.setItem(KEY_FIRED, JSON.stringify(fired));
 }
 
-function fire(it, date, key) {
-  const when = it.start
-    ? `${date === todayS() ? 'Hoje' : fmtDate(date)} às ${it.start}`
-    : `${isMeeting(it) ? '' : 'Prazo: '}${fmtDate(date)}`;
-  const body = [when, it.location].filter(Boolean).join(' · ');
+// u: urgência do lembrete diário ({ level, left }); sem ele, é o lembrete de "X minutos antes"
+function fire(it, date, key, u = null) {
+  let body;
+  if (u) body = `${urgencyLabel(u)} · prazo ${fmtShort(it.date)}${it.start ? ` às ${it.start}` : ''}`;
+  else {
+    const when = it.start
+      ? `${date === todayS() ? 'Hoje' : fmtDate(date)} às ${it.start}`
+      : `${isMeeting(it) ? '' : 'Prazo: '}${fmtDate(date)}`;
+    body = [when, it.location].filter(Boolean).join(' · ');
+  }
+  const level = u ? u.level : 0;
 
   if (canSystemNotify() && Notification.permission === 'granted') {
     try {
-      const n = new Notification(it.title, { body, tag: key, icon: '/icon.svg' });
+      // Urgente ou atrasada: o aviso do sistema fica na tela até a pessoa clicar
+      const n = new Notification(it.title, { body, tag: key, icon: '/icon.svg', requireInteraction: level >= 2 });
       n.onclick = () => { window.focus(); openItem(it.id, date); n.close(); };
     } catch { /* alguns navegadores não permitem: fica o aviso da página */ }
   }
 
   const box = document.createElement('div');
-  box.className = 'rem card';
+  box.className = `rem card lvl-${level}`;
   box.innerHTML = `
-    <span class="rem-ico" aria-hidden="true">🔔</span>
+    <span class="rem-ico" aria-hidden="true">${ICON.bell}</span>
     <div class="rem-text"><b>${esc(it.title)}</b><span>${esc(body)}</span></div>
     <button type="button" class="btn-primary sm" data-r="open">Abrir</button>
     <button type="button" class="icon-btn sm" data-r="close" aria-label="Dispensar">×</button>`;
@@ -99,23 +121,26 @@ function fire(it, date, key) {
     box.remove();
   });
   $('#reminders').appendChild(box);
-  beep();
+  beep(level);
   if (document.hidden) {
     unseen++;
-    document.title = `🔔 (${unseen}) ${baseTitle}`;
+    document.title = `(${unseen}) ${baseTitle}`;
   }
 }
 
+// Quanto mais perto do prazo, mais notas e mais alto
+const TONES = [[880, 1175], [880, 1175, 880], [988, 1319, 988, 1319], [988, 1319, 988, 1319]];
 let audio;
-function beep() {
+function beep(level = 0) {
   try {
     audio ??= new (window.AudioContext || window.webkitAudioContext)();
     const t = audio.currentTime;
-    for (const [i, f] of [880, 1175].entries()) {
+    const vol = level >= 2 ? 0.22 : 0.15;
+    for (const [i, f] of TONES[level].entries()) {
       const o = audio.createOscillator(), g = audio.createGain();
       o.frequency.value = f;
       g.gain.setValueAtTime(0.0001, t + i * 0.18);
-      g.gain.exponentialRampToValueAtTime(0.15, t + i * 0.18 + 0.02);
+      g.gain.exponentialRampToValueAtTime(vol, t + i * 0.18 + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.18 + 0.16);
       o.connect(g).connect(audio.destination);
       o.start(t + i * 0.18);
